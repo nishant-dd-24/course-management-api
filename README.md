@@ -1,150 +1,293 @@
 # Course Management API
 
-<div align="center">
+[![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/)
+[![Spring Boot 4.0.5](https://img.shields.io/badge/Spring%20Boot-4.0.5-brightgreen.svg)](https://spring.io/projects/spring-boot)
+[![PostgreSQL 15](https://img.shields.io/badge/PostgreSQL-15-336791.svg)](https://www.postgresql.org/)
+[![Redis 7](https://img.shields.io/badge/Redis-7-DC382D.svg)](https://redis.io/)
+[![Flyway 11](https://img.shields.io/badge/Flyway-11.14.1-CC0200.svg)](https://documentation.red-gate.com/flyway)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-  [![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://java.com/)
-  [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.x-brightgreen.svg)](https://spring.io/projects/spring-boot)
-  [![React 19](https://img.shields.io/badge/React-19-blue.svg)](https://react.dev/)
-  [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-336791.svg)](https://www.postgresql.org/)
-  [![Redis](https://img.shields.io/badge/Redis-7-DC382D.svg)](https://redis.io/)
-  [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+REST API for courses, users and enrollments with three roles (`ADMIN`, `INSTRUCTOR`, `STUDENT`), plus a React single-page frontend in `frontend/`. Spring Boot 4 on Java 21; PostgreSQL with a Flyway-managed schema; Redis for refresh tokens, the access-token blacklist, rate-limit buckets and the second cache level.
 
-  **A production-grade, highly-concurrent course management platform with role-based access control and zero-downtime deployments.**
-</div>
+> [!NOTE]
+> **Status.** The deployment setup (blue-green Compose stack, Nginx, Let's Encrypt, `scripts/deploy.sh`) is implemented but not hosted. The GitHub Actions workflow is disabled: it is stored as `.github/workflows/deploy.yml.removed`. Hostnames in the configuration and docs (`api.nishantdd.dev`, `app.nishantdd.dev`) are not live.
 
 ---
 
-> [!NOTE]  
-> **Project Status:** The deployment infrastructure (Blue-Green CI/CD, Nginx, Let's Encrypt automation) is fully implemented and deployment-ready. The production deployment is currently **inactive** and not hosted. URLs referenced in documentation (e.g., `api.nishantdd.dev`) are architectural examples.
+## Contents
 
-## 🚀 Overview
+- [Stack](#stack)
+- [Domain and roles](#domain-and-roles)
+- [Endpoints](#endpoints)
+- [Request pipeline](#request-pipeline)
+- [Mechanisms](#mechanisms)
+- [Database schema and migrations](#database-schema-and-migrations)
+- [Running locally](#running-locally)
+- [Configuration](#configuration)
+- [Testing](#testing)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [Roadmap](#roadmap)
+- [License](#license)
 
-The **Course Management API** is a full-stack platform built to handle the complexities of concurrent user enrollment and high-traffic edge cases. It is designed with mature backend patterns typically found in enterprise systems, paired with a modern React SPA and a robust, automated infrastructure pipeline.
+---
 
-Whether you are an `ADMIN` managing the platform, an `INSTRUCTOR` publishing courses, or a `STUDENT` securing a limited seat in a high-demand class, the system guarantees data consistency, high availability, and rapid responses.
+## Stack
 
-## 🛠 Engineering Highlights
+| Layer | Technology |
+|---|---|
+| Runtime | Java 21, Spring Boot 4.0.5 (Web MVC, Security, Data JPA, Validation, Cache, Actuator) |
+| Persistence | PostgreSQL 15, Hibernate (`ddl-auto=validate`), Flyway 11.14.1 |
+| Cache and shared state | Caffeine (L1); Redis 7 via Lettuce (L2, Pub/Sub, tokens, rate-limit buckets) |
+| Auth | JJWT 0.12.7 (HMAC-signed access and refresh tokens), BCrypt password hashing |
+| Rate limiting | Bucket4j 8.10.1 with the Lettuce-based Redis proxy manager |
+| API docs | springdoc-openapi 3.0.3 (Swagger UI) |
+| Logging | Logback with logstash-logback-encoder 8.1 (JSON), MDC trace IDs |
+| Tests | JUnit 5, Mockito, Spring MockMvc, Testcontainers 1.21.4 |
+| Frontend | React 19, Vite 8, Tailwind CSS 4 |
+| Deployment | Docker, Docker Compose, Nginx, Certbot |
 
-This repository serves as a demonstration of production-ready software engineering, focusing on reliability, scalability, and security:
+---
 
-- **Distributed Rate Limiting:** Implemented via [Bucket4j + Redis](docs/rate-limiting.md) to protect endpoints dynamically based on user roles (e.g., standard users vs. admins).
-- **Pessimistic Concurrency Control:** Write locks on course seats ensure zero over-enrollment during high-traffic registration spikes.
-- **Two-Level Caching Architecture:** Uses Caffeine (L1) for near-instant reads and Redis (L2) for distributed consistency, synchronized via Pub/Sub.
-- **Zero-Downtime Blue-Green Deployments:** A custom [bootstrap and deployment script](docs/deployment.md) seamlessly swaps active Docker containers behind an Nginx reverse proxy.
-- **Stateless JWT Authentication:** Access and refresh token flows backed by a Redis blacklist for immediate session invalidation on logout.
-- **Structured Observability:** Trace IDs injected via MDC across the entire request lifecycle, ensuring seamless log aggregation and debugging.
+## Domain and roles
 
-## ✨ Core Features
+Three entities, each soft-deleted through an `isActive` flag:
 
-| Feature | Details |
-| :--- | :--- |
-| 🛡 **Role-Based Access Control** | Distinct permissions for `ADMIN`, `INSTRUCTOR`, and `STUDENT` personas. |
-| 🎓 **Course Lifecycle** | Instructors can draft, publish, and manage seat capacities dynamically. |
-| 💳 **Safe Enrollments** | Students can claim seats without race conditions disrupting availability. |
-| 🌐 **Modern Frontend** | A fast, responsive React 19 SPA powered by Vite and Tailwind CSS. |
-| 🐳 **Containerized Infra** | One-command provisioning for PostgreSQL, Redis, and Nginx. |
-| 📜 **API Documentation** | Interactive Swagger UI available out-of-the-box. |
+| Entity | Table | Key fields |
+|---|---|---|
+| `User` | `users` | `name`, unique `email`, BCrypt `password`, `role` (`ADMIN`, `STUDENT`, `INSTRUCTOR`) |
+| `Course` | `courses` | `title`, `description`, `maxSeats`, `enrolledStudents`, `instructor` → `users` |
+| `Enrollment` | `enrollments` | `student` → `users`, `course` → `courses`, unique per (student, course), `enrolledAt`, `completedAt` |
 
-## 🏗 System Architecture
+| Role | Permissions |
+|---|---|
+| `ADMIN` | List, read, update, patch and deactivate any user; list and read any course, active or not |
+| `INSTRUCTOR` | Create courses; update, patch, deactivate and reactivate own courses; list enrollments of own active courses |
+| `STUDENT` | Enroll in and unenroll from active courses; list own active enrollments |
+| Any authenticated user | Browse active courses; read, update, patch and deactivate own profile; change password; log out |
 
-The infrastructure uses a classic edge-proxy topology for reverse routing and TLS termination, routing API traffic to the currently active application container (Blue or Green).
+- Registration always creates a `STUDENT`; only an `ADMIN` can change a role. Registering with the email of a deactivated user reactivates that user.
+- On startup, `AdminInitializer` creates an `ADMIN` from `app.admin.*` if no user with that email exists.
+- An instructor acting on a course owned by someone else gets `404 Not Found`, not `403`, so foreign courses are indistinguishable from missing ones.
 
-```mermaid
-graph TD
-    Client([Browser / Client]) -->|HTTPS| Nginx[Nginx Edge Proxy]
-    
-    subgraph Host Server [Docker Host]
-        Nginx -->|/assets| Static[React Static Files]
-        Nginx -->|/api| ActiveApp
-        
-        subgraph App Containers
-            ActiveApp[Active App Container: 8080]
-            InactiveApp[Inactive App Container]
-        end
-        
-        ActiveApp -->|JDBC| DB[(PostgreSQL 15)]
-        ActiveApp -->|Lettuce| Cache[(Redis 7)]
-    end
-    
-    style ActiveApp fill:#d4edda,stroke:#28a745,stroke-width:2px
-    style InactiveApp fill:#f8d7da,stroke:#dc3545,stroke-width:1px,stroke-dasharray: 5 5
-    style Nginx fill:#cce5ff,stroke:#004085
+---
+
+## Endpoints
+
+Base URL `http://localhost:8080`. Request and response schemas: [docs/api.md](docs/api.md), or Swagger UI at `/swagger-ui/index.html` (`/` and `/docs` redirect there).
+
+| Method | Path | Access |
+|---|---|---|
+| `POST` | `/users/register`, `/users/login`, `/users/refresh` | public |
+| `POST` | `/users/logout` | authenticated |
+| `GET` `PUT` `PATCH` `DELETE` | `/users/my` | authenticated |
+| `POST` | `/users/my/change-password` | authenticated |
+| `GET` | `/users` | ADMIN |
+| `GET` `PUT` `PATCH` `DELETE` | `/users/{id}` | ADMIN |
+| `POST` | `/courses` | INSTRUCTOR |
+| `GET` | `/courses`, `/courses/{id}` | ADMIN |
+| `GET` | `/courses/active`, `/courses/active/{id}` | authenticated |
+| `GET` | `/courses/my` | INSTRUCTOR |
+| `PUT` `PATCH` `DELETE` | `/courses/{id}` | INSTRUCTOR, owner |
+| `POST` | `/courses/{id}/activate` | INSTRUCTOR, owner |
+| `POST` `DELETE` | `/enrollments/{courseId}` | STUDENT |
+| `GET` | `/enrollments/my` | STUDENT |
+| `GET` | `/enrollments/{courseId}` | INSTRUCTOR, owner |
+| `GET` | `/actuator/health/**` | public |
+
+List endpoints accept `page` (≥ 0, default 0), `size` (1–50, default 5), `sortBy` (per-resource enum) and `direction` (`ASC`, `DESC`), and return a `PageResponse`.
+
+All errors share one JSON body: `traceId`, `path`, `method`, `status`, `message`, `errorCode`, `timestamp`, `errors`. See [docs/error-handling.md](docs/error-handling.md).
+
+---
+
+## Request pipeline
+
+```text
+TraceFilter       traceId from X-Trace-Id or generated; put in MDC and echoed in the response header
+RateLimitFilter   Bucket4j token bucket in Redis; 429 when empty
+JwtFilter         validates the access token; rejects tokens on the Redis blacklist
+Spring Security   URL rules, @PreAuthorize role checks
+Controller        @Valid request DTOs
+Service           business rules, @Transactional, @Loggable audit logging
+Repository        Spring Data JPA
 ```
 
-For an in-depth look at package structures, domain models, and request processing, refer to the [Architecture Documentation](docs/architecture.md).
+Details: [docs/request-flow.md](docs/request-flow.md).
 
-## ⚡ Quick Start (Docker)
+---
 
-The fastest way to run the application is via Docker Compose.
+## Mechanisms
 
-**Prerequisites:** Docker, Git.
+| Concern | Implementation | Reference |
+|---|---|---|
+| Seat allocation under concurrency | `CourseRepository.findByIdForUpdate` takes a `PESSIMISTIC_WRITE` lock (`SELECT … FOR UPDATE`) on the course row; the seat check and the `enrolledStudents` increment run in the same transaction | [concurrency.md](docs/concurrency.md) |
+| Seat invariants | `maxSeats` ≥ 1; `PUT` and `PATCH /courses/{id}` reject a `maxSeats` below the current `enrolledStudents` with `400` | [api.md](docs/api.md) |
+| Caching | `CompositeCacheManager`: Caffeine L1 (10 min TTL, max 10,000 entries) in front of Redis L2. Domain events evict after commit and publish the eviction over Redis Pub/Sub so every instance clears its L1 | [caching.md](docs/caching.md) |
+| Sessions | Stateless JWT. Access token TTL 3600 s, refresh token TTL 604800 s, both configurable. Refresh tokens are stored in Redis under `refresh:`. Logout stores the access token under `blacklist:` for its remaining lifetime and deletes the refresh token | [session-management.md](docs/session-management.md) |
+| Rate limiting | One-minute buckets keyed by user ID (client IP when anonymous), normalised path and method. Limit = min(role limit, endpoint limit). Role limits: ADMIN 100, INSTRUCTOR 50, STUDENT 20, anonymous 10. Endpoint limits: `POST /users/login` 5, `POST /enrollments/**` 10, `GET /courses/**` 100, everything else 20. Register, login, refresh, health and docs paths are keyed by IP with the endpoint limit only | [rate-limiting.md](docs/rate-limiting.md) |
+| Observability | JSON logs carrying `traceId`, path, method and client IP; the `@Loggable` aspect logs action, current user and selected arguments | [observability.md](docs/observability.md) |
 
-### 1. Clone & Configure
+---
+
+## Database schema and migrations
+
+Flyway owns the schema. Migrations live in `src/main/resources/db/migration` and run on startup; Hibernate runs with `ddl-auto=validate` and stops startup if entities and schema disagree.
+
+| Migration | Change |
+|---|---|
+| `V1__baseline_schema.sql` | `users`, `courses`, `enrollments`; primary, unique and foreign keys; role check constraint |
+| `V2__add_foreign_key_indexes.sql` | Indexes on `courses.instructor_id` and `enrollments.course_id` |
+
+A database created earlier by `ddl-auto=update`, such as the existing `postgres_data` Compose volume, is baselined at version 1 on first start (`spring.flyway.baseline-on-migrate=true`) and then receives V2. Blue-green deploys run the old and new application against the same database, so every migration must work with the previous application version.
+
+Startup behaviour per database state, and how to add a migration: [docs/database-migrations.md](docs/database-migrations.md).
+
+---
+
+## Running locally
+
+### Backend with Docker Compose
+
+Requires Docker with Compose v2.
 
 ```bash
 git clone https://github.com/nishant-dd-24/course-management-api.git
 cd course-management-api
 cp .env.example .env
-```
-*(Open `.env` and set `SPRING_DATASOURCE_PASSWORD` and a 32-byte Base64 `JWT_SECRET`)*
+# set SPRING_DATASOURCE_PASSWORD and JWT_SECRET (openssl rand -base64 32) in .env
 
-### 2. Start the Stack
-
-```bash
-# Starts PostgreSQL, Redis, and the Spring Boot API with hot-reload enabled
 docker compose -f docker-compose.dev.yml up --build -d
 ```
-The API is now running at `http://localhost:8080`.
 
-### 3. Run the Frontend
+`docker-compose.dev.yml` starts `postgres:15`, `redis:7` and the application image from `Dockerfile.dev`, which runs `mvn spring-boot:run` with the source tree mounted at `/app`. The API listens on `http://localhost:8080`. Flyway creates the schema on first start.
 
-Requires Node 22+.
+### Backend with Maven
+
+Requires Java 21 and a reachable PostgreSQL 15 and Redis 7. Database user, database and variables: [docs/local-development.md](docs/local-development.md).
+
+```bash
+set -a && source .env && set +a
+./mvnw spring-boot:run
+```
+
+### Frontend
+
+Requires Node.js 20.19+ or 22.12+ (the minimum for Vite 8).
 
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev    # http://localhost:5173; API base URL from frontend/.env.development
 ```
-Access the application at `http://localhost:5173`.
 
-> [!TIP]
-> Prefer to run the Java app manually via Maven? Check the [Local Development Guide](docs/local-development.md).
-
-## 📚 Documentation Hub
-
-We maintain comprehensive documentation for every layer of the stack. 
-
-| Category | File | Description |
-| :--- | :--- | :--- |
-| **System** | [Architecture](docs/architecture.md) | Package structure, domain models, and service boundaries |
-| **System** | [Request Flow](docs/request-flow.md) | Filter chain, per-request processing pipeline |
-| **System** | [Design Decisions](docs/design-decisions.md) | The *why* behind our technical choices |
-| **Deep Dive** | [Caching](docs/caching.md) | Two-level cache strategy and Pub/Sub sync |
-| **Deep Dive** | [Concurrency](docs/concurrency.md) | Pessimistic locking for safe seat allocation |
-| **Deep Dive** | [Rate Limiting](docs/rate-limiting.md) | Bucket4j implementation and endpoint limits |
-| **Deep Dive** | [Observability](docs/observability.md) | MDC logging and `@Loggable` instrumentation |
-| **Deep Dive** | [Session Management](docs/session-management.md) | JWT design and Redis token storage |
-| **Deep Dive** | [Error Handling](docs/error-handling.md) | Global handler, error schema, 401/403 dual coverage |
-| **DevOps** | [Deployment](docs/deployment.md) | Nginx proxy, Let's Encrypt automation, and bootstrap |
-| **DevOps** | [CI/CD](docs/cicd.md) | GitHub Actions and Blue-Green deploy scripts |
-| **Reference** | [API Endpoints](docs/api.md) | Complete REST API schemas and role requirements |
-| **Reference** | [Frontend](frontend/README.md) | Frontend setup, pages, auth flow, and build instructions |
-| **Reference** | [Testing](docs/testing.md) | Unit, integration, and Testcontainers setup |
-| **Reference** | [Local Development](docs/local-development.md) | Manual database and application setup instructions |
-| **Reference** | [Troubleshooting](docs/troubleshooting.md) | Common errors and resolutions |
-
-## 🛣 Roadmap
-
-- [ ] **State Machine Enforcement**: Stricter guards for `PENDING_PAYMENT → ACTIVE` enrollment states.
-- [ ] **Async Event Pipeline**: Offload post-mutation side effects (e.g., emails) from the request thread.
-- [ ] **Observability Uplift**: Migrate to OpenTelemetry tracing and Prometheus metrics.
-- [ ] **Frontend Testing**: Introduce Cypress/Playwright integration tests for the React SPA.
-
-## 📄 License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+Pages, auth flow and build: [frontend/README.md](frontend/README.md).
 
 ---
-<div align="center">
-  Built by <a href="https://github.com/nishant-dd-24">Nishantkumar Dwivedi</a>
-</div>
+
+## Configuration
+
+Environment variables; template in [.env.example](.env.example).
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `SPRING_DATASOURCE_PASSWORD` | yes | — | PostgreSQL password |
+| `JWT_SECRET` | yes | — | Base64 HMAC key, at least 32 raw bytes |
+| `SPRING_DATASOURCE_URL` | no | `jdbc:postgresql://localhost:5432/course_db` | JDBC URL |
+| `SPRING_DATASOURCE_USERNAME` | no | `course_user` | PostgreSQL user |
+| `SPRING_DATA_REDIS_HOST` | no | `localhost` | Redis host |
+| `SPRING_DATA_REDIS_PORT` | no | `6379` | Redis port |
+| `JWT_EXPIRATION_SECONDS` | no | `3600` | Access token lifetime |
+| `JWT_REFRESH_EXPIRATION_SECONDS` | no | `604800` | Refresh token lifetime |
+| `APP_ADMIN_EMAIL` | no | `admin@example.com` | Bootstrap admin email |
+| `APP_ADMIN_PASSWORD` | no | `12345678` in `application.properties`; `changeme` in `.env.example` | Bootstrap admin password; set it for any shared environment |
+| `APP_ADMIN_NAME` | no | `Admin` | Bootstrap admin name |
+| `IMAGE_TAG_BLUE`, `IMAGE_TAG_GREEN` | no | `latest` | Image tags for the blue and green services in `docker-compose.yml` |
+
+CORS allows `http://localhost:5173` and `https://app.nishantdd.dev` (`SecurityConfig.corsConfigurationSource`).
+
+---
+
+## Testing
+
+```bash
+./mvnw test      # unit tests (Surefire)
+./mvnw verify    # unit + integration tests (Failsafe, *IT classes); requires a running Docker daemon
+```
+
+| Layer | Location | Infrastructure |
+|---|---|---|
+| Unit | `src/test/java/.../unit/service` | Mockito; no Spring context |
+| Integration | `src/test/java/.../integration` | `@SpringBootTest` + MockMvc against PostgreSQL 15 and Redis 7 Testcontainers |
+
+- Integration tests build the schema with the production Flyway migrations: `FlywayTestConfig` runs `clean()` and `migrate()` per application context, and `FlywayMigrationIT` asserts the applied versions.
+- `EnrollmentFlowIT` sends 5 simultaneous enrollments to a 2-seat course and asserts that exactly 2 succeed.
+
+Details: [docs/testing.md](docs/testing.md).
+
+---
+
+## Project layout
+
+```text
+src/main/java/com/nishant/coursemanagement/
+  bootstrap/      AdminInitializer
+  cache/          composite L1/L2 cache, Redis Pub/Sub eviction
+  config/         security, cache, Redis, Bucket4j, OpenAPI
+  controller/     users, courses, enrollments, root redirects
+  dto/            request/response records, search and sort types
+  entity/         JPA entities
+  event/          domain events, cache listeners
+  exception/      error codes, global handler, security handlers
+  filter/         TraceFilter, RateLimitFilter, JwtFilter
+  log/            @Loggable aspect, LogUtil
+  mapper/         entity ↔ DTO, page and pageable mapping
+  repository/     Spring Data repositories
+  security/       JWT utilities, current-user lookup
+  service/        command services (*ServiceImpl), query services
+  util/           input sanitising, string helpers
+src/main/resources/
+  db/migration/   Flyway migrations
+frontend/         React SPA
+scripts/          bootstrap.sh, deploy.sh (blue-green switch)
+docs/             reference documentation
+```
+
+---
+
+## Documentation
+
+| Area | File |
+|---|---|
+| Architecture, packages, service boundaries | [docs/architecture.md](docs/architecture.md) |
+| Request flow and filter chain | [docs/request-flow.md](docs/request-flow.md) |
+| Design decisions | [docs/design-decisions.md](docs/design-decisions.md) |
+| Database migrations | [docs/database-migrations.md](docs/database-migrations.md) |
+| Caching | [docs/caching.md](docs/caching.md) |
+| Concurrency | [docs/concurrency.md](docs/concurrency.md) |
+| Rate limiting | [docs/rate-limiting.md](docs/rate-limiting.md) |
+| Sessions and JWT | [docs/session-management.md](docs/session-management.md) |
+| Error handling | [docs/error-handling.md](docs/error-handling.md) |
+| Observability | [docs/observability.md](docs/observability.md) |
+| API reference | [docs/api.md](docs/api.md) |
+| Testing | [docs/testing.md](docs/testing.md) |
+| Local development | [docs/local-development.md](docs/local-development.md) |
+| Deployment: Nginx, TLS, bootstrap | [docs/deployment.md](docs/deployment.md) |
+| CI/CD: disabled workflow, deploy script | [docs/cicd.md](docs/cicd.md) |
+| Troubleshooting | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| Frontend | [frontend/README.md](frontend/README.md) |
+
+---
+
+## Roadmap
+
+- Enrollment state machine (for example `PENDING_PAYMENT → ACTIVE`); enrollments currently carry only an `isActive` flag.
+- Asynchronous event pipeline for post-mutation side effects such as email.
+- OpenTelemetry tracing and Prometheus metrics.
+- End-to-end tests for the frontend (Cypress or Playwright).
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).

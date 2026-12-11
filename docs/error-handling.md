@@ -36,12 +36,16 @@ The `traceId` field matches the `X-Trace-Id` request/response header, linking th
 | Scenario | Status |
 |---|---|
 | `@Valid` validation failure | `400 Bad Request` |
-| Invalid enum value / type mismatch / bad argument | `400 Bad Request` |
+| Invalid enum value in a JSON body (`INVALID_ENUM_VALUE`; message lists the allowed constants) | `400 Bad Request` |
+| Malformed JSON body (`BAD_REQUEST`, message `Malformed request body`) | `400 Bad Request` |
+| Type mismatch / bad argument | `400 Bad Request` |
+| Business-rule violation, e.g. `maxSeats` below current enrollments (`BAD_REQUEST`) | `400 Bad Request` |
 | Authentication required (missing/invalid/blacklisted token) | `401 Unauthorized` |
 | Access denied (insufficient role) | `403 Forbidden` |
 | Resource not found | `404 Not Found` |
 | Method not allowed | `405 Method Not Allowed` |
 | Duplicate resource (e.g. email already registered) | `409 Conflict` |
+| Database constraint violation not caught by validation (`DATA_INTEGRITY_VIOLATION`) | `409 Conflict` |
 | Rate limit exceeded | `429 Too Many Requests` |
 | Unexpected server error | `500 Internal Server Error` |
 

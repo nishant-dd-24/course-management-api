@@ -19,7 +19,7 @@ CREATE USER course_user WITH PASSWORD 'your_db_password';
 CREATE DATABASE course_db OWNER course_user;
 ```
 
-Ensure PostgreSQL and Redis are running locally.
+Ensure PostgreSQL and Redis are running locally. No schema script is needed: Flyway creates the tables on the first application start. See [database-migrations.md](database-migrations.md).
 
 ## 2. Configure Environment Variables
 
