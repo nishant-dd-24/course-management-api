@@ -24,9 +24,10 @@ public class EnrollmentController {
 
     @PreAuthorize("hasRole('STUDENT')")
     @PostMapping("/{courseId}")
+    @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Enroll in course", description = "Enroll authenticated student in a course")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Enrollment created"),
+            @ApiResponse(responseCode = "201", description = "Enrollment created"),
             @ApiResponse(responseCode = "401", description = "Unauthorized"),
             @ApiResponse(responseCode = "403", description = "Forbidden"),
             @ApiResponse(responseCode = "404", description = "Course not found"),
