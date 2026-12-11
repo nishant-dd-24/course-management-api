@@ -38,6 +38,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class GlobalExceptionHandler {
+    // The database's own message names tables, columns and constraint internals, so it is logged, never returned.
+    static final String DATA_INTEGRITY_VIOLATION_MESSAGE = "The request conflicts with existing data";
+
     private final ErrorResponseFactory errorResponseFactory;
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -143,7 +146,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     public ErrorResponse handleDataIntegrityViolation(DataIntegrityViolationException ex, HttpServletRequest request) {
         LogUtil.log(log, WARN, "DATA_INTEGRITY_VIOLATION", "Data integrity violation occurred", "message", ex.getMostSpecificCause().getMessage(), "path", request.getRequestURI());
-        return errorResponseFactory.build(HttpStatus.CONFLICT, "Data integrity violation: " + ex.getMostSpecificCause().getMessage(), ErrorCode.DATA_INTEGRITY_VIOLATION, request);
+        return errorResponseFactory.build(HttpStatus.CONFLICT, DATA_INTEGRITY_VIOLATION_MESSAGE, ErrorCode.DATA_INTEGRITY_VIOLATION, request);
     }
 
     @ExceptionHandler(Exception.class)
