@@ -29,7 +29,7 @@ class FlywayMigrationIT extends BaseIntegrationTest {
                 .map(Object::toString)
                 .toList();
 
-        assertThat(applied).containsExactly("1", "2");
+        assertThat(applied).containsExactly("1", "2", "3");
         assertThat(flyway.info().pending()).isEmpty();
     }
 
@@ -51,5 +51,16 @@ class FlywayMigrationIT extends BaseIntegrationTest {
                 """, Integer.class);
 
         assertThat(constraintCount).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("V3 widens courses.description to 2000 characters")
+    void courseDescriptionIsWidened() {
+        Integer maxLength = jdbcTemplate.queryForObject("""
+                SELECT character_maximum_length FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'courses' AND column_name = 'description'
+                """, Integer.class);
+
+        assertThat(maxLength).isEqualTo(2000);
     }
 }

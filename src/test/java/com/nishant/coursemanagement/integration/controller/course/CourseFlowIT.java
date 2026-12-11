@@ -92,11 +92,27 @@ public class CourseFlowIT extends BaseIntegrationTest {
         }
 
         @Test
+        void shouldCreateCourse_whenDescriptionAtMaximumLength() throws Exception {
+            setInstructorToken();
+            courseRequest = CourseRequest.builder()
+                    .title(NEW_TITLE)
+                    .description("x".repeat(2000))
+                    .build();
+
+            mockMvc.perform(post(ROOT_ENDPOINT)
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(courseRequest)))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.description").value("x".repeat(2000)));
+        }
+
+        @Test
         void shouldReturnBadRequest_whenDescriptionLongerThanColumn() throws Exception {
             setInstructorToken();
             courseRequest = CourseRequest.builder()
                     .title(NEW_TITLE)
-                    .description("x".repeat(256))
+                    .description("x".repeat(2001))
                     .build();
 
             mockMvc.perform(post(ROOT_ENDPOINT)

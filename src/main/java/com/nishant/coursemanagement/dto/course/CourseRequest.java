@@ -18,7 +18,7 @@ public record CourseRequest(
 
         @Schema(description = "Course description", example = "Build production-grade APIs with Spring Boot")
         @NotBlank(message = "Description is required")
-        @Size(max = 255, message = "Description must be at most 255 characters")
+        @Size(max = 2000, message = "Description must be at most 2000 characters")
         String description,
 
         @Schema(description = "Maximum seats (defaults to 20 when omitted)", example = "30")
