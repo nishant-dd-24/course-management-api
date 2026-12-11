@@ -10,6 +10,18 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
+# Usage: bootstrap.sh [--auto]
+#   --auto  if no admin user exists yet and APP_ADMIN_PASSWORD is unset, generate the admin
+#           password instead of prompting for it (see scripts/lib/admin-password.sh)
+ADMIN_PASSWORD_MODE=prompt
+for arg in "$@"; do
+  case "$arg" in
+    --auto) ADMIN_PASSWORD_MODE=auto ;;
+    -h|--help) echo "Usage: $0 [--auto]"; exit 0 ;;
+    *) echo -e "${RED}Unknown argument: $arg${NC}" >&2; exit 1 ;;
+  esac
+done
+
 echo -e "${YELLOW}Starting bootstrap process...${NC}"
 
 # Make script executable from any directory
@@ -21,6 +33,9 @@ cd "$PROJECT_ROOT" || {
   exit 1
 }
 echo -e "${GREEN}Running in project root: $PROJECT_ROOT${NC}"
+
+# shellcheck source=scripts/lib/admin-password.sh
+source "$SCRIPT_DIR/lib/admin-password.sh"
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helper Functions
@@ -208,6 +223,9 @@ fi
 # ──────────────────────────────────────────────────────────────────────────────
 # 8-9. Application Startup & Verification
 # ──────────────────────────────────────────────────────────────────────────────
+
+echo -e "${YELLOW}Checking the bootstrap admin password...${NC}"
+ensure_admin_password "$PROJECT_ROOT" "$ADMIN_PASSWORD_MODE"
 
 echo -e "${YELLOW}Determining initial application target from nginx.conf...${NC}"
 # Extract the active app from config, default to app-blue if no match is found
