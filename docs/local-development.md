@@ -34,7 +34,7 @@ Open `.env` and set the required values:
 | `SPRING_DATASOURCE_USERNAME` | No | PostgreSQL username; defaults to `course_user` |
 | `SPRING_DATASOURCE_PASSWORD` | Yes | PostgreSQL password |
 | `JWT_SECRET` | Yes | Base64-encoded secret, min 32 raw bytes (`openssl rand -base64 32`) |
-| `APP_ADMIN_PASSWORD` | Optional | Password for the bootstrapped admin account |
+| `APP_ADMIN_PASSWORD` | For the admin account | Password for the bootstrapped admin account, at least 8 characters; no default. Unset: no admin is created |
 
 Export the variables before running:
 
@@ -57,7 +57,7 @@ export SPRING_DATA_REDIS_PORT=6379
 ./mvnw spring-boot:run
 ```
 
-The API starts at `http://localhost:8080`. An `ADMIN` user is bootstrapped automatically on the first start using the configured admin credentials.
+The API starts at `http://localhost:8080`. An `ADMIN` user is bootstrapped on the first start from the configured admin credentials, provided `APP_ADMIN_PASSWORD` is set.
 
 ## 4. Run the Frontend
 

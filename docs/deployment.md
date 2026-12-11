@@ -78,9 +78,9 @@ JWT_SECRET=your_base64_encoded_secret
 JWT_EXPIRATION_SECONDS=3600
 JWT_REFRESH_EXPIRATION_SECONDS=604800
 
-# Admin bootstrap (optional — defaults shown; override for any non-local deployment)
+# Admin bootstrap (password has no default, at least 8 characters; empty = no admin created)
 APP_ADMIN_EMAIL=admin@example.com
-APP_ADMIN_PASSWORD=changeme
+APP_ADMIN_PASSWORD=
 APP_ADMIN_NAME=Admin
 
 # Docker image tags (Compose interpolation — set by scripts/deploy.sh at deploy time)
@@ -109,8 +109,9 @@ openssl rand -base64 32
 | `app.jwt.expiration-seconds` | `3600` | `JWT_EXPIRATION_SECONDS` |
 | `app.jwt.refresh-expiration-seconds` | `604800` | `JWT_REFRESH_EXPIRATION_SECONDS` |
 | `app.admin.email` | `admin@example.com` | `APP_ADMIN_EMAIL` |
-| `app.admin.password` | `12345678` | `APP_ADMIN_PASSWORD` |
+| `app.admin.password` | _(none; admin not created when unset)_ | `APP_ADMIN_PASSWORD` |
 | `app.admin.name` | `Admin` | `APP_ADMIN_NAME` |
+| `spring.jpa.show-sql` | `false` | `SPRING_JPA_SHOW_SQL` |
 
 Environment variables override `application.properties` values via Spring Boot relaxed binding (e.g. `APP_ADMIN_EMAIL` → `app.admin.email`).
 
@@ -120,7 +121,7 @@ Environment variables override `application.properties` values via Spring Boot r
 
 ## Admin Bootstrap
 
-`AdminInitializer` runs on startup and creates an `ADMIN` user if one does not already exist for the configured email. The operation is `@Transactional`. If a user with `app.admin.email` already exists, bootstrap is skipped silently.
+`AdminInitializer` runs on startup and creates an `ADMIN` user if one does not already exist for the configured email. The operation is `@Transactional`. Bootstrap is skipped, with a log line, when a user with `app.admin.email` already exists, when any of `app.admin.email`, `app.admin.password`, `app.admin.name` is blank, or when the password is shorter than 8 characters (the same minimum as self-registration). `app.admin.password` has no default value.
 
 These properties can be overridden via environment variables using Spring's relaxed binding (see table above).
 

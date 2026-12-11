@@ -67,7 +67,7 @@ Three entities, each soft-deleted through an `isActive` flag:
 | Any authenticated user | Browse active courses; read, update, patch and deactivate own profile; change password; log out |
 
 - Registration always creates a `STUDENT`; only an `ADMIN` can change a role. Registering with the email of a deactivated user reactivates that user.
-- On startup, `AdminInitializer` creates an `ADMIN` from `app.admin.*` if no user with that email exists.
+- On startup, `AdminInitializer` creates an `ADMIN` from `app.admin.*` if no user with that email exists. The password has no default: without `APP_ADMIN_PASSWORD` (at least 8 characters) no admin is created and a warning is logged.
 - An instructor acting on a course owned by someone else gets `404 Not Found`, not `403`, so foreign courses are indistinguishable from missing ones.
 
 ---
@@ -96,6 +96,8 @@ Base URL `http://localhost:8080`. Request and response schemas: [docs/api.md](do
 | `GET` | `/actuator/health/**` | public |
 
 List endpoints accept `page` (≥ 0, default 0), `size` (1–50, default 5), `sortBy` (per-resource enum) and `direction` (`ASC`, `DESC`), and return a `PageResponse`.
+
+`POST` on `/users/register`, `/courses` and `/enrollments/{courseId}` returns `201 Created`; `DELETE` returns `204 No Content`.
 
 All errors share one JSON body: `traceId`, `path`, `method`, `status`, `message`, `errorCode`, `timestamp`, `errors`. See [docs/error-handling.md](docs/error-handling.md).
 
@@ -138,8 +140,9 @@ Flyway owns the schema. Migrations live in `src/main/resources/db/migration` and
 |---|---|
 | `V1__baseline_schema.sql` | `users`, `courses`, `enrollments`; primary, unique and foreign keys; role check constraint |
 | `V2__add_foreign_key_indexes.sql` | Indexes on `courses.instructor_id` and `enrollments.course_id` |
+| `V3__widen_course_description.sql` | `courses.description` from `VARCHAR(255)` to `VARCHAR(2000)` |
 
-A database created earlier by `ddl-auto=update`, such as the existing `postgres_data` Compose volume, is baselined at version 1 on first start (`spring.flyway.baseline-on-migrate=true`) and then receives V2. Blue-green deploys run the old and new application against the same database, so every migration must work with the previous application version.
+A database created earlier by `ddl-auto=update`, such as the existing `postgres_data` Compose volume, is baselined at version 1 on first start (`spring.flyway.baseline-on-migrate=true`) and then receives V2 and V3. Blue-green deploys run the old and new application against the same database, so every migration must work with the previous application version.
 
 Startup behaviour per database state, and how to add a migration: [docs/database-migrations.md](docs/database-migrations.md).
 
@@ -200,8 +203,9 @@ Environment variables; template in [.env.example](.env.example).
 | `JWT_EXPIRATION_SECONDS` | no | `3600` | Access token lifetime |
 | `JWT_REFRESH_EXPIRATION_SECONDS` | no | `604800` | Refresh token lifetime |
 | `APP_ADMIN_EMAIL` | no | `admin@example.com` | Bootstrap admin email |
-| `APP_ADMIN_PASSWORD` | no | `12345678` in `application.properties`; `changeme` in `.env.example` | Bootstrap admin password; set it for any shared environment |
+| `APP_ADMIN_PASSWORD` | for the admin account | — | Bootstrap admin password, at least 8 characters. Unset or shorter: no admin is created |
 | `APP_ADMIN_NAME` | no | `Admin` | Bootstrap admin name |
+| `SPRING_JPA_SHOW_SQL` | no | `false` | Log every SQL statement |
 | `IMAGE_TAG_BLUE`, `IMAGE_TAG_GREEN` | no | `latest` | Image tags for the blue and green services in `docker-compose.yml` |
 
 CORS allows `http://localhost:5173` and `https://app.nishantdd.dev` (`SecurityConfig.corsConfigurationSource`).

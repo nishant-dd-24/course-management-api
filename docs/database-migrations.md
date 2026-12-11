@@ -21,10 +21,13 @@ The PostgreSQL schema is owned by **Flyway**. Migrations live in `src/main/resou
 |---|---|---|
 | 1 | `V1__baseline_schema.sql` | `users`, `courses`, `enrollments` with primary keys, `users.email` unique, `(student_id, course_id)` unique, `users_role_check`, and foreign keys `courses.instructor_id → users.id`, `enrollments.student_id → users.id`, `enrollments.course_id → courses.id` |
 | 2 | `V2__add_foreign_key_indexes.sql` | `idx_courses_instructor_id`, `idx_enrollments_course_id` |
+| 3 | `V3__widen_course_description.sql` | `courses.description` `VARCHAR(255)` → `VARCHAR(2000)` |
 
 V1 reproduces the schema that Hibernate generated from the entities under `ddl-auto=update` before Flyway was introduced (derived from a `pg_dump --schema-only` of that schema on PostgreSQL 15). Foreign-key constraint names in V1 are explicit (`fk_courses_instructor`, `fk_enrollments_student`, `fk_enrollments_course`); databases created by Hibernate keep its generated names.
 
 V2 adds indexes on the two foreign-key columns used as query filters. `enrollments.student_id` is not indexed separately because it is the leading column of `enrollments_student_id_course_id_key`.
+
+V3 widens `courses.description` to `VARCHAR(2000)`, matching `@Column(length = 2000)` on `Course.description` and `@Size(max = 2000)` on the course request DTOs. Widening a `VARCHAR` is a catalog-only change in PostgreSQL (no table rewrite). The column stays `VARCHAR` rather than `TEXT` so that an instance of the previous application version, which still maps the field as `VARCHAR(255)`, passes `ddl-auto=validate` during a blue-green switch; Hibernate validation does not compare lengths.
 
 ---
 
@@ -48,8 +51,8 @@ V2 adds indexes on the two foreign-key columns used as query filters. `enrollmen
 
 | Database state | Result |
 |---|---|
-| Empty schema | V1 and V2 are applied |
-| Schema created by the former `ddl-auto=update` setup, no `flyway_schema_history` | Flyway records a baseline at version 1 (V1 is **not** executed), then applies V2 |
+| Empty schema | V1, V2 and V3 are applied |
+| Schema created by the former `ddl-auto=update` setup, no `flyway_schema_history` | Flyway records a baseline at version 1 (V1 is **not** executed), then applies V2 and V3 |
 | Already migrated | Pending migrations only; none if up to date |
 | Schema that does not match the entities | Startup fails in Hibernate schema validation |
 
@@ -80,6 +83,6 @@ Integration tests run against the PostgreSQL 15 Testcontainer with the same migr
 
 - `application-test.properties` sets `ddl-auto=validate` (previously `create-drop`).
 - `FlywayTestConfig` (imported by `BaseIntegrationTest`) registers a `FlywayMigrationStrategy` that runs `clean()` then `migrate()`. Each application context therefore starts from a schema built only by the migrations, including when Testcontainers reuses a container from an earlier run.
-- `FlywayMigrationIT` checks that versions `1` and `2` are applied with none pending, that the V2 indexes exist, and that `users_role_check` exists.
+- `FlywayMigrationIT` checks that versions `1`, `2` and `3` are applied with none pending, that the V2 indexes exist, that `users_role_check` exists, and that `courses.description` has a maximum length of 2000.
 
 `clean()` drops every object in the schema. It is enabled only through `application-test.properties`; production configuration keeps Flyway's default `clean-disabled=true`.
