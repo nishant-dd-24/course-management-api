@@ -78,7 +78,7 @@ JWT_SECRET=your_base64_encoded_secret
 JWT_EXPIRATION_SECONDS=3600
 JWT_REFRESH_EXPIRATION_SECONDS=604800
 
-# Admin bootstrap (password has no default, at least 8 characters; empty = no admin created)
+# Admin bootstrap (password has no default, at least 8 characters; empty = the deploy scripts prompt or, with --auto, generate it)
 APP_ADMIN_EMAIL=admin@example.com
 APP_ADMIN_PASSWORD=
 APP_ADMIN_NAME=Admin
@@ -125,6 +125,28 @@ Environment variables override `application.properties` values via Spring Boot r
 
 These properties can be overridden via environment variables using Spring's relaxed binding (see table above).
 
+### Admin password at deploy time
+
+`scripts/bootstrap.sh` and `scripts/deploy.sh` call `ensure_admin_password` from `scripts/lib/admin-password.sh` before they start an application container. It sets `APP_ADMIN_PASSWORD` in the script's environment, which `docker compose` passes to the container; nothing is written to `.env`.
+
+| Condition, checked in order | Result |
+|---|---|
+| `APP_ADMIN_PASSWORD` set in the shell or `.env`, 8+ characters | Used as is. Shorter: the script exits with an error |
+| User with `APP_ADMIN_EMAIL` (default `admin@example.com`) exists in `users` | Nothing asked or generated |
+| `--auto` given | 24-character alphanumeric password from `/dev/urandom`; printed to the terminal and written to `<project root>/.admin-credentials` (mode `600`, in `.gitignore`); the full path is printed |
+| Terminal attached | Prompt with hidden input, asked twice, at least 8 characters, 3 attempts; then the script exits with an error |
+| None of the above (e.g. CI over SSH without a TTY) | Warning; the app starts without creating the admin |
+
+The database check runs `psql` inside the `postgres` service as `course_user` on `course_db`; the email is passed as a psql variable, not interpolated into SQL. If the check fails (database unreachable), the admin is treated as missing.
+
+```bash
+./scripts/bootstrap.sh            # prompt for the admin password on first setup
+./scripts/bootstrap.sh --auto     # generate it and save it to .admin-credentials
+./scripts/deploy.sh --auto <image-sha>
+```
+
+`.admin-credentials` contains `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD`. Move the password somewhere safe and delete the file. The password is also visible in the container's environment (`docker inspect`) until the container is replaced; later deploys find the admin in the database and do not pass it again.
+
 ---
 
 ## Initial Server Bootstrap
@@ -136,7 +158,8 @@ The repository includes `scripts/bootstrap.sh` to automate the complete initial 
 3. Starting the core infrastructure containers (`postgres`, `redis`, `nginx`).
 4. Using the `certbot` Docker container to acquire real Let's Encrypt certificates via the HTTP-01 challenge.
 5. Reloading Nginx with the real certificates.
-6. Reading the active application target from `nginx.conf` and starting it (`app-blue` or `app-green`).
+6. Setting the bootstrap admin password: prompt, or generated with `--auto` (see [Admin password at deploy time](#admin-password-at-deploy-time)).
+7. Reading the active application target from `nginx.conf` and starting it (`app-blue` or `app-green`).
 
 This fully resolves the chicken-and-egg dependency between Nginx needing SSL certificates to start and Certbot needing a running Nginx to acquire them.
 
