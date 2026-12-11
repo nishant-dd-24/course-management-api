@@ -45,7 +45,7 @@ The `traceId` field matches the `X-Trace-Id` request/response header, linking th
 | Resource not found | `404 Not Found` |
 | Method not allowed | `405 Method Not Allowed` |
 | Duplicate resource (e.g. email already registered) | `409 Conflict` |
-| Database constraint violation not caught by validation (`DATA_INTEGRITY_VIOLATION`) | `409 Conflict` |
+| Database constraint violation not caught by validation (`DATA_INTEGRITY_VIOLATION`); the message is the fixed text `The request conflicts with existing data`, and the database's own message is logged only | `409 Conflict` |
 | Rate limit exceeded | `429 Too Many Requests` |
 | Unexpected server error | `500 Internal Server Error` |
 
