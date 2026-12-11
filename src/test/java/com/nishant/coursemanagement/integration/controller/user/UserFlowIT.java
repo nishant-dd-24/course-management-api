@@ -414,6 +414,69 @@ class UserFlowIT extends BaseIntegrationTest {
                     .andExpect(jsonPath("$.email").value(testUser.getEmail()))
                     .andExpect(jsonPath("$.role").value(testUser.getRole().toString()));
         }
+
+        @Test
+        void shouldReturnBadRequest_whenAdminPatchEmailInvalid() throws Exception {
+            setAdminToken();
+            buildUser(DUMMY_NAME, DUMMY_EMAIL);
+            userAdminPatchRequest = UserAdminPatchRequest.builder()
+                    .email("not-an-email")
+                    .build();
+
+            mockMvc.perform(patch(String.format(ID_ENDPOINT, dummyUser.getId()))
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(userAdminPatchRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                    .andExpect(jsonPath("$.errors.email").exists());
+
+            assertEquals(DUMMY_EMAIL, userRepository.findById(dummyUser.getId()).orElseThrow().getEmail());
+        }
+
+        @Test
+        void shouldReturnBadRequest_whenSelfPatchNameTooLong() throws Exception {
+            setInstructorToken();
+            userSelfPatchRequest = UserSelfPatchRequest.builder()
+                    .name("x".repeat(51))
+                    .build();
+
+            mockMvc.perform(patch(MY_ENDPOINT)
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(userSelfPatchRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                    .andExpect(jsonPath("$.errors.name").exists());
+        }
+
+        @Test
+        void shouldListAllowedRoles_whenPatchRoleInvalid() throws Exception {
+            setAdminToken();
+            buildUser(DUMMY_NAME, DUMMY_EMAIL);
+
+            mockMvc.perform(patch(String.format(ID_ENDPOINT, dummyUser.getId()))
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"role\":\"SUPERUSER\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("INVALID_ENUM_VALUE"))
+                    .andExpect(jsonPath("$.message").value(
+                            "Invalid value 'SUPERUSER' for field 'role'. Allowed values: [ADMIN, STUDENT, INSTRUCTOR]"));
+        }
+
+        @Test
+        void shouldReturnBadRequest_whenBodyIsMalformedJson() throws Exception {
+            setInstructorToken();
+
+            mockMvc.perform(patch(MY_ENDPOINT)
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("BAD_REQUEST"))
+                    .andExpect(jsonPath("$.message").value("Malformed request body"));
+        }
     }
 
     @Nested
