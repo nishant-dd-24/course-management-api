@@ -90,6 +90,23 @@ public class CourseFlowIT extends BaseIntegrationTest {
                             .content(toJson(courseRequest)))
                     .andExpect(status().isForbidden());
         }
+
+        @Test
+        void shouldReturnBadRequest_whenDescriptionLongerThanColumn() throws Exception {
+            setInstructorToken();
+            courseRequest = CourseRequest.builder()
+                    .title(NEW_TITLE)
+                    .description("x".repeat(256))
+                    .build();
+
+            mockMvc.perform(post(ROOT_ENDPOINT)
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(courseRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                    .andExpect(jsonPath("$.errors.description").exists());
+        }
     }
 
     @Nested
@@ -119,6 +136,28 @@ public class CourseFlowIT extends BaseIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(toJson(courseUpdateRequest)))
                     .andExpect(status().isNotFound());
+        }
+
+        @Test
+        void shouldReturnBadRequest_whenUpdateMaxSeatsBelowEnrolledStudents() throws Exception {
+            setInstructorToken();
+            testCourse.setEnrolledStudents(3L);
+            testCourse = courseRepository.saveAndFlush(testCourse);
+            courseUpdateRequest = CourseUpdateRequest.builder()
+                    .title(NEW_TITLE)
+                    .description(NEW_DESCRIPTION)
+                    .maxSeats(2L)
+                    .build();
+
+            mockMvc.perform(put(String.format(ID_ENDPOINT, testCourse.getId()))
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(courseUpdateRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Max seats cannot be lower than the number of enrolled students (3)"));
+
+            Course unchanged = courseRepository.findById(testCourse.getId()).orElseThrow();
+            org.junit.jupiter.api.Assertions.assertEquals(MAX_SEATS, unchanged.getMaxSeats());
         }
     }
 
@@ -159,6 +198,35 @@ public class CourseFlowIT extends BaseIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(toJson(coursePatchRequest)))
                     .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        void shouldReturnBadRequest_whenPatchMaxSeatsBelowEnrolledStudents() throws Exception {
+            setInstructorToken();
+            testCourse.setEnrolledStudents(5L);
+            testCourse = courseRepository.saveAndFlush(testCourse);
+            coursePatchRequest = new CoursePatchRequest(null, null, 4L);
+
+            mockMvc.perform(patch(String.format(ID_ENDPOINT, testCourse.getId()))
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(coursePatchRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Max seats cannot be lower than the number of enrolled students (5)"));
+        }
+
+        @Test
+        void shouldReturnBadRequest_whenPatchTitleTooLong() throws Exception {
+            setInstructorToken();
+            coursePatchRequest = new CoursePatchRequest("x".repeat(101), null, null);
+
+            mockMvc.perform(patch(String.format(ID_ENDPOINT, testCourse.getId()))
+                            .with(auth())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(toJson(coursePatchRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                    .andExpect(jsonPath("$.errors.title").exists());
         }
     }
 

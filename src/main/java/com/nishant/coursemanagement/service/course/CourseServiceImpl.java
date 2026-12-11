@@ -43,6 +43,13 @@ public class CourseServiceImpl implements CourseService {
         }
     }
 
+    private void validateMaxSeats(Course course, Long newMaxSeats) {
+        if (newMaxSeats != null && newMaxSeats < course.getEnrolledStudents()) {
+            throw exceptionUtil.badRequest(
+                    "Max seats cannot be lower than the number of enrolled students (" + course.getEnrolledStudents() + ")");
+        }
+    }
+
     @Override
     @Loggable(
             action = "CREATE_COURSE",
@@ -131,6 +138,7 @@ public class CourseServiceImpl implements CourseService {
         User currentUser = authUtil.getCurrentUser();
         Course course = courseQueryService.getCourseById(id);
         validateCourseOwnership(course, currentUser);
+        validateMaxSeats(course, request.maxSeats());
         request = Sanitizer.sanitizeCourseUpdateRequest(request);
         course.setTitle(request.title());
         course.setDescription(request.description());
@@ -182,6 +190,7 @@ public class CourseServiceImpl implements CourseService {
         User currentUser = authUtil.getCurrentUser();
         Course course = courseQueryService.getCourseById(id);
         validateCourseOwnership(course, currentUser);
+        validateMaxSeats(course, request.maxSeats());
         applyPatch(course, request);
         Course saved = courseRepository.save(course);
         eventPublisher.publishEvent(new CourseUpdatedEvent(saved.getId()));
