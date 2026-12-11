@@ -203,7 +203,7 @@ Environment variables; template in [.env.example](.env.example).
 | `JWT_EXPIRATION_SECONDS` | no | `3600` | Access token lifetime |
 | `JWT_REFRESH_EXPIRATION_SECONDS` | no | `604800` | Refresh token lifetime |
 | `APP_ADMIN_EMAIL` | no | `admin@example.com` | Bootstrap admin email |
-| `APP_ADMIN_PASSWORD` | for the admin account | — | Bootstrap admin password, at least 8 characters. Unset or shorter: no admin is created |
+| `APP_ADMIN_PASSWORD` | for the admin account | — | Bootstrap admin password, at least 8 characters. Unset or shorter: no admin is created. `scripts/bootstrap.sh` and `scripts/deploy.sh` prompt for it, or generate it with `--auto`; see [deployment.md](docs/deployment.md#admin-password-at-deploy-time) |
 | `APP_ADMIN_NAME` | no | `Admin` | Bootstrap admin name |
 | `SPRING_JPA_SHOW_SQL` | no | `false` | Log every SQL statement |
 | `IMAGE_TAG_BLUE`, `IMAGE_TAG_GREEN` | no | `latest` | Image tags for the blue and green services in `docker-compose.yml` |
@@ -253,7 +253,7 @@ src/main/java/com/nishant/coursemanagement/
 src/main/resources/
   db/migration/   Flyway migrations
 frontend/         React SPA
-scripts/          bootstrap.sh, deploy.sh (blue-green switch)
+scripts/          bootstrap.sh, deploy.sh (blue-green switch), lib/admin-password.sh
 docs/             reference documentation
 ```
 

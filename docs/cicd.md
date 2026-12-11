@@ -64,11 +64,13 @@ Before copying, the pipeline removes the previous `frontend/dist` on the host se
 
 ## Deploy Script (`scripts/deploy.sh`)
 
-The deploy script performs the full blue-green cutover sequence on the host server. It receives the new image SHA as its only argument.
+The deploy script performs the full blue-green cutover sequence on the host server. It receives the new image SHA as its positional argument.
 
 ```
-deploy.sh <image-sha>
+deploy.sh [--auto] <image-sha>
 ```
+
+Before starting the new container it runs the admin password check described in [deployment.md](deployment.md#admin-password-at-deploy-time). Once the admin exists in the database the check passes without input, so the CI call (`deploy.sh <sha>` over SSH, no TTY) is unaffected. On a database without the admin and without a TTY, the script warns and deploys without creating the admin unless `--auto` is given.
 
 **Sequence:**
 
