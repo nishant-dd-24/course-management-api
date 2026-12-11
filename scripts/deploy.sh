@@ -1,11 +1,30 @@
 #!/bin/bash
 set -euo pipefail
 
+# Usage: deploy.sh [--auto] [image-tag]
+#   image-tag  tag for the color being deployed (default: latest)
+#   --auto     if no admin user exists yet and APP_ADMIN_PASSWORD is unset, generate the
+#              admin password instead of prompting for it (see scripts/lib/admin-password.sh)
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/admin-password.sh
+source "$SCRIPT_DIR/lib/admin-password.sh"
+
+ADMIN_PASSWORD_MODE=prompt
+NEW_TAG=latest
+for arg in "$@"; do
+  case "$arg" in
+    --auto) ADMIN_PASSWORD_MODE=auto ;;
+    -h|--help) sed -n '4,7p' "$0"; exit 0 ;;
+    -*) echo "Unknown option: $arg" >&2; exit 1 ;;
+    *) NEW_TAG="$arg" ;;
+  esac
+done
+
 cd /root/course-management-api
 
 COMPOSE_FILE=docker-compose.yml
 NGINX_CONF=nginx.conf
-NEW_TAG=${1:-latest}
 
 echo "Starting deployment..."
 
@@ -27,6 +46,8 @@ echo "Current: $CURRENT"
 echo "Deploying: $TARGET"
 
 export IMAGE_TAG_${TARGET^^}=$NEW_TAG
+
+ensure_admin_password "$PWD" "$ADMIN_PASSWORD_MODE"
 
 docker compose -f $COMPOSE_FILE --profile $TARGET up -d app-$TARGET
 
