@@ -24,13 +24,16 @@ import static com.nishant.coursemanagement.log.annotation.LogLevel.WARN;
 @Slf4j
 public class AdminInitializer implements ApplicationRunner {
 
+    // Same minimum as UserRequest.password for self-registration.
+    static final int MIN_PASSWORD_LENGTH = 8;
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${app.admin.email}")
     private String adminEmail;
 
-    @Value("${app.admin.password}")
+    @Value("${app.admin.password:}")
     private String adminPassword;
 
     @Value("${app.admin.name}")
@@ -40,8 +43,13 @@ public class AdminInitializer implements ApplicationRunner {
     @Loggable(action = "CREATE_BOOTSTRAP_ADMIN")
     public void run(@NonNull ApplicationArguments args) {
 
-        if (adminEmail == null || adminPassword == null || adminName == null) {
-            LogUtil.log(log, WARN, "BOOTSTRAP_ADMIN_ENV_VARS_NOT_CONFIGURED", "Admin bootstrap skipped: required environment variables not configured");
+        if (isBlank(adminEmail) || isBlank(adminPassword) || isBlank(adminName)) {
+            LogUtil.log(log, WARN, "BOOTSTRAP_ADMIN_ENV_VARS_NOT_CONFIGURED", "Admin bootstrap skipped: APP_ADMIN_EMAIL, APP_ADMIN_PASSWORD and APP_ADMIN_NAME must all be set");
+            return;
+        }
+
+        if (adminPassword.length() < MIN_PASSWORD_LENGTH) {
+            LogUtil.log(log, WARN, "BOOTSTRAP_ADMIN_PASSWORD_TOO_SHORT", "Admin bootstrap skipped: APP_ADMIN_PASSWORD must be at least " + MIN_PASSWORD_LENGTH + " characters");
             return;
         }
 
@@ -59,5 +67,9 @@ public class AdminInitializer implements ApplicationRunner {
                 .build();
 
         userRepository.save(admin);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }
