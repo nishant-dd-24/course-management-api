@@ -3,6 +3,7 @@ package com.nishant.coursemanagement.dto.course;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Builder;
 
 @Builder
@@ -10,10 +11,12 @@ import lombok.Builder;
 public record CourseUpdateRequest(
         @Schema(description = "Updated course title", example = "Java Backend Mastery")
         @NotBlank(message = "Title is required")
+        @Size(max = 100, message = "Title must be at most 100 characters")
         String title,
 
         @Schema(description = "Updated course description", example = "Build production-grade APIs with Spring Boot")
         @NotBlank(message = "Description is required")
+        @Size(max = 255, message = "Description must be at most 255 characters")
         String description,
 
         @Schema(description = "Updated maximum seats", example = "30")

@@ -136,7 +136,7 @@ public class UserController {
             @ApiResponse(responseCode = "403", description = "Forbidden"),
             @ApiResponse(responseCode = "404", description = "User not found")
     })
-    public UserResponse patchUser(@RequestBody UserAdminPatchRequest request, @PathVariable Long id) {
+    public UserResponse patchUser(@Valid @RequestBody UserAdminPatchRequest request, @PathVariable Long id) {
         return userService.patchUser(request, id);
     }
 
@@ -185,7 +185,7 @@ public class UserController {
             @ApiResponse(responseCode = "400", description = "Validation error"),
             @ApiResponse(responseCode = "401", description = "Unauthorized")
     })
-    public UserResponse patchMe(@RequestBody UserSelfPatchRequest request) {
+    public UserResponse patchMe(@Valid @RequestBody UserSelfPatchRequest request) {
         return userService.patchMe(request);
     }
 
