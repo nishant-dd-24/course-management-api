@@ -3,6 +3,7 @@ package com.nishant.coursemanagement.integration;
 import com.nishant.coursemanagement.entity.Course;
 import com.nishant.coursemanagement.entity.Enrollment;
 import com.nishant.coursemanagement.entity.Role;
+import com.nishant.coursemanagement.integration.config.FlywayTestConfig;
 import com.nishant.coursemanagement.integration.config.TestContainerConfig;
 import com.nishant.coursemanagement.repository.course.CourseRepository;
 import com.nishant.coursemanagement.repository.enrollment.EnrollmentRepository;
@@ -21,6 +22,7 @@ import com.nishant.coursemanagement.security.JwtUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -28,6 +30,7 @@ import static com.nishant.coursemanagement.entity.Role.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 
 @SpringBootTest
+@Import(FlywayTestConfig.class)
 @ActiveProfiles({"test"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class BaseIntegrationTest extends TestContainerConfig {
