@@ -1,8 +1,6 @@
 package com.nishant.coursemanagement.exception;
 
 
-import com.fasterxml.jackson.databind.exc.InvalidFormatException;
-import com.nishant.coursemanagement.entity.Role;
 import com.nishant.coursemanagement.exception.custom.CustomBadRequestException;
 import com.nishant.coursemanagement.exception.custom.DuplicateResourceException;
 import com.nishant.coursemanagement.exception.custom.ResourceNotFoundException;
@@ -30,6 +28,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.security.core.AuthenticationException;
+import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.util.Arrays;
 import java.util.HashMap;
@@ -39,6 +38,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class GlobalExceptionHandler {
+    // The database's own message names tables, columns and constraint internals, so it is logged, never returned.
+    static final String DATA_INTEGRITY_VIOLATION_MESSAGE = "The request conflicts with existing data";
+
     private final ErrorResponseFactory errorResponseFactory;
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -61,16 +63,17 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ErrorResponse handleEnumError(HttpMessageNotReadableException ex, HttpServletRequest request) {
-        String message = "Invalid request";
-        String fieldName = null;
-        if (ex.getCause() instanceof InvalidFormatException e) {
-            fieldName = e.getPath().getFirst().getFieldName();
-            Object invalidValue = e.getValue();
-            message = "Invalid value '" + invalidValue + "' for field '" + fieldName + "'. Allowed values: " + Arrays.toString(Role.values());
+    public ErrorResponse handleUnreadableBody(HttpMessageNotReadableException ex, HttpServletRequest request) {
+        if (ex.getMostSpecificCause() instanceof InvalidFormatException e
+                && e.getTargetType() != null && e.getTargetType().isEnum()) {
+            String fieldName = e.getPath().isEmpty() ? null : e.getPath().getLast().getPropertyName();
+            String message = "Invalid value '" + e.getValue() + "' for field '" + fieldName
+                    + "'. Allowed values: " + Arrays.toString(e.getTargetType().getEnumConstants());
+            LogUtil.log(log, WARN, "INVALID_ENUM_VALUE", "Invalid enum value provided", "field", fieldName, "path", request.getRequestURI());
+            return errorResponseFactory.build(HttpStatus.BAD_REQUEST, message, ErrorCode.INVALID_ENUM_VALUE, request);
         }
-        LogUtil.log(log, WARN, "INVALID_ENUM_VALUE", "Invalid enum value provided", "field", fieldName, "path", request.getRequestURI());
-        return errorResponseFactory.build(HttpStatus.BAD_REQUEST, message, ErrorCode.INVALID_ENUM_VALUE, request);
+        LogUtil.log(log, WARN, "MALFORMED_REQUEST_BODY", "Request body could not be read", "exceptionType", ex.getMostSpecificCause().getClass().getSimpleName(), "path", request.getRequestURI());
+        return errorResponseFactory.build(HttpStatus.BAD_REQUEST, "Malformed request body", ErrorCode.BAD_REQUEST, request);
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)
@@ -143,7 +146,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     public ErrorResponse handleDataIntegrityViolation(DataIntegrityViolationException ex, HttpServletRequest request) {
         LogUtil.log(log, WARN, "DATA_INTEGRITY_VIOLATION", "Data integrity violation occurred", "message", ex.getMostSpecificCause().getMessage(), "path", request.getRequestURI());
-        return errorResponseFactory.build(HttpStatus.CONFLICT, "Data integrity violation: " + ex.getMostSpecificCause().getMessage(), ErrorCode.DATA_INTEGRITY_VIOLATION, request);
+        return errorResponseFactory.build(HttpStatus.CONFLICT, DATA_INTEGRITY_VIOLATION_MESSAGE, ErrorCode.DATA_INTEGRITY_VIOLATION, request);
     }
 
     @ExceptionHandler(Exception.class)

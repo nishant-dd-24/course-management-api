@@ -42,3 +42,6 @@ Thumbs.db
 
 ### Env files ###
 .env
+
+### Generated admin credentials (scripts/lib/admin-password.sh) ###
+.admin-credentials

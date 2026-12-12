@@ -48,6 +48,7 @@ class CourseUnitTests extends BaseUnitTest {
     private static final String TITLE_BLANK = "Title cannot be blank";
     private static final String DESCRIPTION_BLANK = "Description cannot be blank";
     private static final String PATCH_EMPTY = "At least one field must be provided for patching";
+    private static final String SEATS_BELOW_ENROLLED = "Max seats cannot be lower than the number of enrolled students (10)";
 
 
     private Course buildTestCourse(User user, Long courseId){
@@ -176,6 +177,21 @@ class CourseUnitTests extends BaseUnitTest {
             assertThrows(RuntimeException.class, () -> courseService.updateCourse(courseId, buildTestCourseUpdateRequest()));
             verify(eventPublisher, never()).publishEvent(any());
         }
+
+        @Test
+        void shouldThrowException_whenMaxSeatsBelowEnrolledStudents() {
+            mockValidUserAndCourse();
+            mockBadRequestException(SEATS_BELOW_ENROLLED);
+            CourseUpdateRequest request = CourseUpdateRequest.builder()
+                    .title(NEW_RAW_TITLE)
+                    .description(NEW_RAW_DESCRIPTION)
+                    .maxSeats(9L)
+                    .build();
+            CustomBadRequestException ex = assertThrows(CustomBadRequestException.class, () -> courseService.updateCourse(courseId, request));
+            assertEquals(SEATS_BELOW_ENROLLED, ex.getMessage());
+            assertEquals(15L, course.getMaxSeats());
+            verifyNoSideEffects();
+        }
     }
 
     @Nested
@@ -243,6 +259,27 @@ class CourseUnitTests extends BaseUnitTest {
             CoursePatchRequest request = buildTestCoursePatchRequest(true, false, false);
             assertThrows(RuntimeException.class, () -> courseService.patchCourse(courseId, request));
             verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
+        void shouldThrowException_whenMaxSeatsBelowEnrolledStudents() {
+            mockValidUserAndCourse();
+            mockBadRequestException(SEATS_BELOW_ENROLLED);
+            CoursePatchRequest request = new CoursePatchRequest(null, null, 9L);
+            CustomBadRequestException ex = assertThrows(CustomBadRequestException.class, () -> courseService.patchCourse(courseId, request));
+            assertEquals(SEATS_BELOW_ENROLLED, ex.getMessage());
+            assertEquals(15L, course.getMaxSeats());
+            verifyNoSideEffects();
+        }
+
+        @Test
+        void shouldAllowMaxSeatsEqualToEnrolledStudents() {
+            mockValidUserAndCourse();
+            when(courseRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            CoursePatchRequest request = new CoursePatchRequest(null, null, 10L);
+            courseService.patchCourse(courseId, request);
+            assertEquals(10L, course.getMaxSeats());
+            assertEquals(0L, course.getAvailableSeats());
         }
     }
 
