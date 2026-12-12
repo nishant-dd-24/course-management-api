@@ -17,6 +17,7 @@ course-management-api/
 ├── docs/                     # Technical documentation
 ├── scripts/bootstrap.sh      # Initial server provisioning script
 ├── scripts/deploy.sh         # Blue-green deployment script
+├── scripts/lib/admin-password.sh # Admin password prompt / --auto generation for both scripts
 ├── docker-compose.yml        # Production stack
 ├── docker-compose.dev.yml    # Local dev stack
 ├── nginx.conf                # TLS, API proxy, static frontend

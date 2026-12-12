@@ -124,7 +124,7 @@ All integration test classes extend `BaseIntegrationTest`, which provides:
 
 **`test` profile** (`application-test.properties`):
 - JWT fallback secret (tests run without setting `JWT_SECRET` in the environment)
-- PostgreSQL dialect + `create-drop` schema mode for the test application context
+- PostgreSQL dialect + `validate` schema mode; the schema is built by the Flyway migrations (`FlywayTestConfig` runs `clean()` + `migrate()` per application context). See [database-migrations.md](database-migrations.md#tests)
 - Testcontainers start PostgreSQL 15 and Redis 7; connection properties are injected dynamically
 - `RateLimitFilter` is active (it is only disabled under the `mock-redis` profile)
 
@@ -132,18 +132,17 @@ All integration test classes extend `BaseIntegrationTest`, which provides:
 - Caching disabled (`spring.cache.type=none`)
 - Redis repositories disabled (`spring.data.redis.repositories.enabled=false`)
 - `RateLimitFilter`, `Bucket4jConfig`, `RedisConfig`, and `CacheConfig` are all gated by `@Profile("!mock-redis")` — they are not instantiated under this profile, so rate limiting is entirely absent
-- The **default** Maven build (`./mvnw clean verify` without any `-P` flag) activates `test,mock-redis`, so all standard local test runs use this profile
-- **Not** used by the CI integration suite; the `real` Maven profile (`-Preal`) activates only `test`, enabling Testcontainers-backed Redis and all Redis-dependent beans
+- Not active in any current test run: every integration test class inherits `@ActiveProfiles("test")` from `BaseIntegrationTest`, and the Maven profiles below do not pass `spring.profiles.active` to the test JVM
 
 ### Maven profiles
 
-| Maven profile | Active Spring profiles | Use case |
-|---|---|---|
-| `default` | `test,mock-redis` | Fast local runs without a real Redis |
-| `fast` | `test,mock-redis` | Same as default |
-| `real` | `test` | Full Testcontainers suite; used by CI/CD |
+| Maven profile | `spring.profiles.active` property in `pom.xml` |
+|---|---|
+| `default` | `test,mock-redis` |
+| `fast` | `test,mock-redis` |
+| `real` | `test` |
 
-The integration tests pin `@ActiveProfiles("test")`, so the verified path in CI is always the Testcontainers-backed PostgreSQL + Redis stack.
+These values are Maven properties only. Neither Surefire nor Failsafe is configured to forward them as system properties, and the integration tests pin `@ActiveProfiles("test")`. The effective Spring profile is `test` for every profile choice (confirmed by the `The following 1 profile is active: "test"` log line in a default `./mvnw verify`), so all integration tests use the Testcontainers-backed PostgreSQL + Redis stack.
 
 ---
 

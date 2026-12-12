@@ -178,7 +178,7 @@ GET /users?name=john&isActive=true&page=0&size=10&sortBy=NAME&direction=ASC
 | `GET` | `/courses/active` | Authenticated | Browse all active courses |
 | `GET` | `/courses/my` | INSTRUCTOR | Get own courses |
 | `PUT` | `/courses/{id}` | INSTRUCTOR | Full update; `maxSeats` retained if not provided |
-| `PATCH` | `/courses/{id}` | INSTRUCTOR | Partial update — any of: title, description, maxSeats (min: 1) |
+| `PATCH` | `/courses/{id}` | INSTRUCTOR | Partial update — any of: title, description, maxSeats |
 | `DELETE` | `/courses/{id}` | INSTRUCTOR | Deactivate a course (soft delete) |
 | `POST` | `/courses/{id}/activate` | INSTRUCTOR | Reactivate a previously deactivated course — returns `204 No Content` |
 
@@ -195,6 +195,14 @@ GET /users?name=john&isActive=true&page=0&size=10&sortBy=NAME&direction=ASC
 | `isActive` | Whether the course is active |
 
 `maxSeats` defaults to `20` if not provided in `POST /courses`.
+
+### Course body constraints (POST, PUT, PATCH)
+
+| Field | Constraint |
+|---|---|
+| `title` | Max 100 characters; required on POST and PUT; not blank when present on PATCH |
+| `description` | Max 2000 characters; required on POST and PUT; not blank when present on PATCH |
+| `maxSeats` | ≥ 1; on PUT and PATCH also ≥ the course's current `enrolledStudents`, otherwise `400` with `Max seats cannot be lower than the number of enrolled students (n)` |
 
 ### Query parameters for GET /courses
 
@@ -236,6 +244,7 @@ GET /courses?title=java&isActive=true&page=0&size=5&sortBy=TITLE&direction=ASC
 
 ### Lifecycle notes
 
+- `POST /enrollments/{courseId}` returns `201 Created` with the enrollment, both for a new enrollment and for a reactivated one.
 - `DELETE /enrollments/{courseId}` is a soft delete — it sets `isActive = false` and decrements the course seat count.
 - `POST /enrollments/{courseId}` reactivates a previously inactive enrollment for the same student/course pair instead of creating a duplicate row.
 - An already active enrollment for the same student/course returns `409 Conflict`.

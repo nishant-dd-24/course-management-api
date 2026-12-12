@@ -61,7 +61,7 @@ public class EnrollmentFlowIT extends BaseIntegrationTest {
 
             mockMvc.perform(post(String.format(ID_ENDPOINT, testCourse.getId()))
                             .with(auth()))
-                    .andExpect(status().isOk())
+                    .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.studentId").value(testUser.getId()))
                     .andExpect(jsonPath("$.courseId").value(testCourse.getId()));
 
@@ -81,7 +81,7 @@ public class EnrollmentFlowIT extends BaseIntegrationTest {
 
             mockMvc.perform(post(String.format(ID_ENDPOINT, fullCourseId))
                             .with(auth()))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isCreated());
 
             buildUser(SECOND_STUDENT_NAME, SECOND_STUDENT_EMAIL);
             token = generateToken(dummyUser);
@@ -97,7 +97,7 @@ public class EnrollmentFlowIT extends BaseIntegrationTest {
 
             mockMvc.perform(post(String.format(ID_ENDPOINT, testCourse.getId()))
                             .with(auth()))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isCreated());
 
             mockMvc.perform(post(String.format(ID_ENDPOINT, testCourse.getId()))
                             .with(auth()))
@@ -110,7 +110,7 @@ public class EnrollmentFlowIT extends BaseIntegrationTest {
 
             mockMvc.perform(post(String.format(ID_ENDPOINT, testCourse.getId()))
                             .with(auth()))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isCreated());
 
             mockMvc.perform(delete(String.format(ID_ENDPOINT, testCourse.getId()))
                             .with(auth()))
@@ -133,7 +133,7 @@ public class EnrollmentFlowIT extends BaseIntegrationTest {
 
             mockMvc.perform(post(String.format(ID_ENDPOINT, testCourse.getId()))
                             .with(auth()))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isCreated());
 
             mockMvc.perform(get(MY_ENDPOINT)
                             .with(auth()))

@@ -20,7 +20,7 @@ public class Course {
     @Column(nullable = false)
     private String title;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 2000)
     private String description;
 
     @Column(name = "max_seats", nullable = false)
