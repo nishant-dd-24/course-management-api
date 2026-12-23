@@ -1,36 +1,29 @@
-import CourseCard from "./CourseCard";
+import CourseRow from "./CourseRow";
 import EmptyState from "../ui/EmptyState";
+import { cn } from "../../lib/cn";
 
-export default function CourseList({
-    courses,
-    role,
-    onEdit,
-    onDeactivate,
-    onOpenEnrollments,
-    onEnroll,
-    onEnrollError,
-    enrolledCourseIds,
-    emptyState,
-}) {
-    if (!courses || courses.length === 0) {
-        return emptyState ? <EmptyState {...emptyState} /> : null;
+export default function CourseList({ courses, role, enrolledCourseIds, statusChangingId, emptyState, ...rowProps }) {
+    if (courses.length === 0) {
+        return <EmptyState {...emptyState} />;
     }
 
     return (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <ul
+            className={cn(
+                "border-t border-line lg:grid",
+                role === "ADMIN" ? "lg:grid-cols-[minmax(0,1fr)_auto]" : "lg:grid-cols-[minmax(0,1fr)_auto_auto]"
+            )}
+        >
             {courses.map((course) => (
-                <CourseCard
+                <CourseRow
                     key={course.id}
                     course={course}
                     role={role}
-                    onEdit={onEdit}
-                    onDeactivate={onDeactivate}
-                    onOpenEnrollments={onOpenEnrollments}
-                    onEnroll={onEnroll}
-                    onEnrollError={onEnrollError}
-                    isEnrolled={enrolledCourseIds?.has(course.id) ?? false}
+                    isEnrolled={enrolledCourseIds.has(course.id)}
+                    isStatusChanging={statusChangingId === course.id}
+                    {...rowProps}
                 />
             ))}
-        </div>
+        </ul>
     );
 }

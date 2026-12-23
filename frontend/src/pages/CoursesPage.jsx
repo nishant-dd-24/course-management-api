@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError } from "../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     createCourse,
     activateCourse,
@@ -14,20 +13,28 @@ import CourseForm from "../components/courses/CourseForm";
 import CourseList from "../components/courses/CourseList";
 import { useAuth } from "../auth/AuthContext";
 import Button from "../components/ui/Button";
-import PageHeader from "../components/ui/PageHeader";
+import ConfirmDialog from "../components/ui/ConfirmDialog";
 import Modal from "../components/ui/Modal";
-import Skeleton from "../components/ui/Skeleton";
+import Notice from "../components/ui/Notice";
+import PageHeader from "../components/ui/PageHeader";
+import Pagination from "../components/ui/Pagination";
+import { SkeletonRows } from "../components/ui/Skeleton";
 import { useToast } from "../components/ui/ToastContext";
+import { describeError } from "../lib/errors";
+import { formatCount } from "../lib/format";
 import { Plus } from "lucide-react";
 
 const PAGE_SIZE = 6;
 const ENROLLMENT_SYNC_PAGE_SIZE = 50;
 
 function mapApiError(error) {
-    if (error instanceof ApiError && error.status === 403) return "You do not have permission for this action.";
-    if (error instanceof ApiError && error.status === 400) return error.message || "Please review your input and try again.";
-    if (error instanceof ApiError && error.status === 404) return "Course not found. It may have been changed by another user.";
-    return "Unable to complete the request right now.";
+    return describeError(error, { 404: "This course no longer exists. Reload the page to see the current list." });
+}
+
+function summarize(role, total) {
+    if (role === "STUDENT") return formatCount(total, "active course");
+    if (role === "INSTRUCTOR") return `You own ${formatCount(total, "course")}`;
+    return formatCount(total, "course");
 }
 
 export default function CoursesPage({ onNavigate }) {
@@ -37,16 +44,24 @@ export default function CoursesPage({ onNavigate }) {
 
     const [coursesPage, setCoursesPage] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
+    const [syncError, setSyncError] = useState("");
     const [page, setPage] = useState(0);
     const [editor, setEditor] = useState(null);
     const [submitError, setSubmitError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [enrolledCourseIds, setEnrolledCourseIds] = useState(() => new Set());
+    const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false);
+    const [courseToDeactivate, setCourseToDeactivate] = useState(null);
+    const [statusChangingId, setStatusChangingId] = useState(null);
+    const isFormDirty = useRef(false);
 
-    const query = useMemo(() => ({ page, size: PAGE_SIZE }), [page]);
+    // Without a sort order the database may reorder rows after an update, so pages could repeat or skip courses.
+    const query = useMemo(() => ({ page, size: PAGE_SIZE, sortBy: "ID" }), [page]);
 
     const loadCourses = useCallback(async () => {
         setIsLoading(true);
+        setLoadError("");
         try {
             let data;
             if (role === "INSTRUCTOR") {
@@ -57,23 +72,24 @@ export default function CoursesPage({ onNavigate }) {
                 data = await fetchActiveCourses(query);
             }
             setCoursesPage(data);
-        } catch (loadError) {
-            toast.error("Failed to load courses", mapApiError(loadError));
+        } catch (error) {
+            setLoadError(describeError(error));
         } finally {
             setIsLoading(false);
         }
-    }, [role, query, toast]);
+    }, [role, query]);
 
     const syncStudentEnrollments = useCallback(async () => {
         if (role !== "STUDENT") return;
+        setSyncError("");
         try {
             const enrollmentPage = await fetchMyEnrollments({ page: 0, size: ENROLLMENT_SYNC_PAGE_SIZE });
             const next = new Set((enrollmentPage?.content ?? []).map((item) => item.courseId));
             setEnrolledCourseIds(next);
-        } catch (syncError) {
-            toast.error("Sync failed", mapEnrollmentError(syncError));
+        } catch (error) {
+            setSyncError(mapEnrollmentError(error));
         }
-    }, [role, toast]);
+    }, [role]);
 
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
@@ -85,13 +101,40 @@ export default function CoursesPage({ onNavigate }) {
         syncStudentEnrollments();
     }, [syncStudentEnrollments]);
 
+    const handleDirtyChange = useCallback((isDirty) => {
+        isFormDirty.current = isDirty;
+    }, []);
+
+    function openEditor(nextEditor) {
+        isFormDirty.current = false;
+        setIsConfirmingDiscard(false);
+        setSubmitError("");
+        setEditor(nextEditor);
+    }
+
+    function closeEditor() {
+        setIsConfirmingDiscard(false);
+        setSubmitError("");
+        setEditor(null);
+    }
+
+    function requestCloseEditor() {
+        if (isSubmitting) return;
+
+        if (isFormDirty.current) {
+            setIsConfirmingDiscard(true);
+        } else {
+            closeEditor();
+        }
+    }
+
     async function handleCreateCourse(payload) {
         setIsSubmitting(true);
         setSubmitError("");
         try {
             await createCourse(payload);
-            setEditor(null);
-            toast.success("Success", "Course created successfully.");
+            closeEditor();
+            toast.success("Course created", `Students can now enroll in "${payload.title}".`);
             await loadCourses();
         } catch (submitErr) {
             setSubmitError(mapApiError(submitErr));
@@ -106,8 +149,8 @@ export default function CoursesPage({ onNavigate }) {
         setSubmitError("");
         try {
             await updateCourse(editor.course.id, payload);
-            setEditor(null);
-            toast.success("Success", "Course updated successfully.");
+            closeEditor();
+            toast.success("Changes saved", `"${payload.title}" is up to date.`);
             await loadCourses();
         } catch (submitErr) {
             setSubmitError(mapApiError(submitErr));
@@ -116,30 +159,42 @@ export default function CoursesPage({ onNavigate }) {
         }
     }
 
-    async function handleToggleCourseStatus(course) {
-        const nextAction = course.isActive ? "Deactivate" : "Activate";
-        const confirmed = window.confirm(`${nextAction} "${course.title}"?`);
-        if (!confirmed) return;
+    async function changeCourseStatus(course) {
+        const isActive = !course.isActive;
+        setStatusChangingId(course.id);
 
         try {
-            const updatedCourse = course.isActive
-                ? await deactivateCourse(course.id).then(() => ({ ...course, isActive: false }))
-                : await activateCourse(course.id).then(() => ({ ...course, isActive: true }));
+            await (isActive ? activateCourse(course.id) : deactivateCourse(course.id));
             setCoursesPage((prev) => {
                 if (!prev) return prev;
                 return {
                     ...prev,
-                    content: (prev.content ?? []).map((item) => (item.id === course.id ? { ...item, ...updatedCourse } : item)),
+                    content: (prev.content ?? []).map((item) => (item.id === course.id ? { ...item, isActive } : item)),
                 };
             });
-            toast.success("Status Updated", `Course ${updatedCourse.isActive ? "activated" : "deactivated"}.`);
-        } catch (actionErr) {
-            toast.error("Action Failed", mapApiError(actionErr));
+            toast.success(
+                isActive ? "Course activated" : "Course deactivated",
+                isActive ? `Students can enroll in "${course.title}" again.` : `Students no longer see "${course.title}".`
+            );
+        } catch (error) {
+            toast.error(isActive ? "Course not activated" : "Course not deactivated", mapApiError(error));
+        } finally {
+            setStatusChangingId(null);
+            setCourseToDeactivate(null);
+        }
+    }
+
+    /** Activating is harmless and easy to reverse, so only deactivating asks first. */
+    function handleToggleCourseStatus(course) {
+        if (course.isActive) {
+            setCourseToDeactivate(course);
+        } else {
+            changeCourseStatus(course);
         }
     }
 
     function handleEnrollSuccess(course) {
-        toast.success("Enrolled", `Successfully enrolled in "${course.title}".`);
+        toast.success("Enrolled", `You have a seat in "${course.title}".`);
         setEnrolledCourseIds((prev) => {
             const next = new Set(prev);
             next.add(course.id);
@@ -161,147 +216,119 @@ export default function CoursesPage({ onNavigate }) {
         });
     }
 
-    function handleEnrollError(message) {
-        toast.error("Enrollment failed", message);
+    function handleEnrollError(course, message) {
+        toast.error(`Not enrolled in "${course.title}"`, message);
     }
 
-    const handleOpenEnrollments = useCallback((course) => {
-        if (!course?.id) return;
-        onNavigate?.(`/enrollments?courseId=${encodeURIComponent(String(course.id))}`);
-    }, [onNavigate]);
-
     const courses = coursesPage?.content ?? [];
+    const openCreateForm = () => openEditor({ mode: "create", course: null });
+
+    const emptyState = role === "INSTRUCTOR"
+        ? {
+            title: "No courses yet",
+            description: "Courses you create are listed here. Add a title, a description and a seat limit, and students can enroll right away.",
+            actionLabel: "Create course",
+            onAction: openCreateForm,
+        }
+        : role === "STUDENT"
+            ? {
+                title: "No active courses",
+                description: "Courses are listed here once an instructor activates them. Check again later, or look at the courses you already joined.",
+                actionLabel: "View enrollments",
+                actionVariant: "secondary",
+                onAction: () => onNavigate?.("/enrollments"),
+            }
+            : {
+                title: "No courses yet",
+                description: "Courses are listed here once an instructor creates one. To add an instructor, change an account's role.",
+                actionLabel: "Manage users",
+                actionVariant: "secondary",
+                onAction: () => onNavigate?.("/users"),
+            };
 
     return (
-        <div className="min-h-screen bg-zinc-950 text-zinc-100">
-            <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
-                <PageHeader
-                    eyebrow={role === "INSTRUCTOR" ? "Instructor workspace" : role === "ADMIN" ? "Administration" : "Student workspace"}
-                    title="Courses"
-                    subtitle={role === "INSTRUCTOR"
-                        ? "Create, edit, activate, and deactivate the courses you own."
-                        : role === "ADMIN"
-                            ? "Review the full course catalog across the platform."
-                            : "Browse active courses and enroll in the ones that fit your goals."}
-                    actions={(
-                        <div className="flex gap-2">
-                            {role === "INSTRUCTOR" ? (
-                                <Button
-                                    type="button"
-                                    variant="primary"
-                                    size="sm"
-                                    onClick={() => {
-                                        setEditor({ mode: "create", course: null });
-                                        setSubmitError("");
-                                    }}
-                                >
-                                    <Plus className="mr-1 h-4 w-4" />
-                                    Create Course
-                                </Button>
-                            ) : null}
-                            <Button type="button" variant="outline" size="sm" onClick={() => onNavigate?.("/dashboard")}>Dashboard</Button>
-                        </div>
-                    )}
-                />
-
-                <Modal 
-                    isOpen={!!editor} 
-                    onClose={() => { setEditor(null); setSubmitError(""); }}
-                    title={editor?.mode === "edit" ? "Edit Course" : "Create Course"}
-                    description={editor?.mode === "edit" ? "Update the course details below." : "Fill in the details to create a new course."}
-                >
-                    {editor ? (
-                        <CourseForm
-                            key={`${editor.mode}-${editor.course?.id ?? "new"}`}
-                            mode={editor.mode}
-                            initialValues={editor.course}
-                            isSubmitting={isSubmitting}
-                            submitError={submitError}
-                            onSubmit={editor.mode === "edit" ? handleUpdateCourse : handleCreateCourse}
-                            onCancel={() => {
-                                setEditor(null);
-                                setSubmitError("");
-                            }}
-                        />
-                    ) : null}
-                </Modal>
-
-                {isLoading ? (
-                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                        {Array.from({ length: 6 }).map((_, i) => (
-                            <Skeleton key={i} className="h-64 w-full rounded-2xl" />
-                        ))}
-                    </div>
-                ) : (
-                    <CourseList
-                        courses={courses}
-                        role={role}
-                        onEdit={(course) => {
-                            setEditor({ mode: "edit", course });
-                            setSubmitError("");
-                        }}
-                        onDeactivate={handleToggleCourseStatus}
-                        onOpenEnrollments={handleOpenEnrollments}
-                        onEnroll={handleEnrollSuccess}
-                        onEnrollError={handleEnrollError}
-                        enrolledCourseIds={enrolledCourseIds}
-                        emptyState={role === "INSTRUCTOR"
-                            ? {
-                                title: "No courses yet",
-                                description: "Create your first course to start managing enrollments and course content.",
-                                actionLabel: "Create Course",
-                                actionVariant: "primary",
-                                onAction: () => {
-                                    setEditor({ mode: "create", course: null });
-                                    setSubmitError("");
-                                },
-                            }
-                            : role === "STUDENT"
-                                ? {
-                                    title: "No active courses right now",
-                                    description: "There are no active courses available for enrollment at the moment.",
-                                    actionLabel: "Dashboard",
-                                    actionVariant: "outline",
-                                    onAction: () => onNavigate?.("/dashboard"),
-                                }
-                                : {
-                                    title: "No courses found",
-                                    description: "There are no courses to display for this view yet.",
-                                    actionLabel: "Dashboard",
-                                    actionVariant: "outline",
-                                    onAction: () => onNavigate?.("/dashboard"),
-                                }}
-                    />
-                )}
-
-                {!isLoading && coursesPage && coursesPage.totalPages > 1 ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-3 text-sm text-zinc-300">
-                        <div>
-                            Page {coursesPage.pageNumber + 1} of {Math.max(coursesPage.totalPages, 1)}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                                disabled={coursesPage.hasPrevious === false && page === 0}
-                            >
-                                Previous
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPage((prev) => prev + 1)}
-                                disabled={coursesPage.hasNext === false}
-                            >
-                                Next
-                            </Button>
-                        </div>
-                    </div>
+        <>
+            <PageHeader
+                title="Courses"
+                summary={coursesPage?.totalElements > 0 ? summarize(role, coursesPage.totalElements) : null}
+                actions={role === "INSTRUCTOR" && courses.length > 0 ? (
+                    <Button variant="primary" onClick={openCreateForm}>
+                        <Plus className="size-4" aria-hidden="true" />
+                        Create course
+                    </Button>
                 ) : null}
-            </main>
-        </div>
+            />
+
+            <Modal
+                isOpen={Boolean(editor)}
+                onClose={requestCloseEditor}
+                title={editor?.mode === "edit" ? "Edit course" : "Create course"}
+            >
+                {editor ? (
+                    <CourseForm
+                        mode={editor.mode}
+                        initialValues={editor.course}
+                        isSubmitting={isSubmitting}
+                        submitError={submitError}
+                        onSubmit={editor.mode === "edit" ? handleUpdateCourse : handleCreateCourse}
+                        onCancel={requestCloseEditor}
+                        onDirtyChange={handleDirtyChange}
+                        isConfirmingDiscard={isConfirmingDiscard}
+                        onKeepEditing={() => setIsConfirmingDiscard(false)}
+                        onDiscard={closeEditor}
+                    />
+                ) : null}
+            </Modal>
+
+            <ConfirmDialog
+                request={courseToDeactivate && {
+                    title: "Deactivate this course?",
+                    description: `Students will no longer see "${courseToDeactivate.title}" or be able to enroll, and its enrollment list is hidden. You can activate it again at any time.`,
+                    confirmLabel: "Deactivate course",
+                }}
+                isBusy={statusChangingId !== null}
+                onConfirm={() => changeCourseStatus(courseToDeactivate)}
+                onCancel={() => setCourseToDeactivate(null)}
+            />
+
+            {syncError ? (
+                <Notice
+                    tone="warning"
+                    title="Your enrollments did not load"
+                    className="mb-6"
+                    action={<Button size="sm" onClick={syncStudentEnrollments}>Check enrollments again</Button>}
+                >
+                    Courses you already joined may still show an Enroll button. {syncError}
+                </Notice>
+            ) : null}
+
+            {loadError ? (
+                <Notice
+                    title="Courses did not load"
+                    action={<Button size="sm" onClick={loadCourses}>Load courses again</Button>}
+                >
+                    {loadError}
+                </Notice>
+            ) : isLoading ? (
+                <SkeletonRows rows={PAGE_SIZE} label="Loading courses" />
+            ) : (
+                <CourseList
+                    courses={courses}
+                    role={role}
+                    enrolledCourseIds={enrolledCourseIds}
+                    statusChangingId={statusChangingId}
+                    emptyState={emptyState}
+                    onNavigate={onNavigate}
+                    onEdit={(course) => openEditor({ mode: "edit", course })}
+                    onToggleStatus={handleToggleCourseStatus}
+                    onEnroll={handleEnrollSuccess}
+                    onEnrollError={handleEnrollError}
+                />
+            )}
+
+            {loadError ? null : (
+                <Pagination pageData={coursesPage} isLoading={isLoading} onChange={setPage} label="Course pages" />
+            )}
+        </>
     );
 }

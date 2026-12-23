@@ -1,61 +1,43 @@
-import Badge from "../ui/Badge";
 import Button from "../ui/Button";
-import Card from "../ui/Card";
-import EmptyState from "../ui/EmptyState";
-import { BookMarked } from "lucide-react";
+import Table from "../ui/Table";
 
-export default function EnrollmentList({
-    enrollments,
-    mode,
-    onUnenroll,
-    isActionLoading,
-    emptyState,
-}) {
-    if (!enrollments || enrollments.length === 0) {
-        return emptyState ? <EmptyState {...emptyState} icon={BookMarked} /> : null;
-    }
-
+/** A student's own courses. `titles` maps course ids to titles; the enrollment API only returns ids. */
+export function StudentEnrollments({ enrollments, titles, onUnenroll }) {
     return (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <ul className="border-t border-line">
+            {enrollments.map((enrollment) => {
+                const title = titles.get(enrollment.courseId);
+                const name = title ?? `Course ${enrollment.courseId}`;
+
+                return (
+                    <li key={enrollment.id} className="flex flex-wrap items-center justify-between gap-x-10 gap-y-3 border-b border-line py-5">
+                        <div className="min-w-0 flex-1 basis-60">
+                            <h2 dir="auto" className="text-left text-lg wrap-anywhere">{name}</h2>
+                            <p className="mt-1 text-sm text-ink-muted tabular-nums">
+                                {title ? `Course ID ${enrollment.courseId}` : "Title not available. The course may have been deactivated."}
+                            </p>
+                        </div>
+                        <Button size="sm" onClick={() => onUnenroll(enrollment, name)}>
+                            Unenroll<span className="sr-only"> from {name}</span>
+                        </Button>
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
+
+const ROSTER_COLUMNS = [{ label: "Student ID" }, { label: "Enrollment ID" }];
+
+export function CourseRoster({ enrollments, courseTitle }) {
+    return (
+        <Table caption={`Students enrolled in ${courseTitle}`} columns={ROSTER_COLUMNS} className="max-w-roster">
             {enrollments.map((enrollment) => (
-                <Card key={enrollment.id} className="flex flex-col h-full gap-4">
-                    <div className="flex items-start justify-between gap-3">
-                        <div>
-                            <h3 className="text-lg font-semibold tracking-tight text-zinc-100">Enrollment #{enrollment.id}</h3>
-                            <p className="mt-1 text-sm leading-6 text-zinc-400">Course #{enrollment.courseId}</p>
-                        </div>
-                        <Badge variant={mode === "student" ? "primary" : "neutral"}>
-                            {mode === "student" ? "My Enrollment" : "Course Roster"}
-                        </Badge>
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2 mt-auto">
-                        <div className="rounded-lg border border-zinc-800/40 bg-zinc-950/50 px-3 py-2.5">
-                            <p className="text-xs font-medium text-zinc-500 mb-1">Course ID</p>
-                            <p className="text-sm font-medium text-zinc-300">{enrollment.courseId}</p>
-                        </div>
-                        <div className="rounded-lg border border-zinc-800/40 bg-zinc-950/50 px-3 py-2.5">
-                            <p className="text-xs font-medium text-zinc-500 mb-1">Student ID</p>
-                            <p className="text-sm font-medium text-zinc-300">{enrollment.studentId}</p>
-                        </div>
-                    </div>
-
-                    {mode === "student" ? (
-                        <div className="pt-2 border-t border-zinc-800/50 flex justify-end">
-                            <Button
-                                type="button"
-                                onClick={() => onUnenroll?.(enrollment)}
-                                disabled={isActionLoading}
-                                isLoading={isActionLoading}
-                                variant="danger"
-                                size="sm"
-                            >
-                                Unenroll
-                            </Button>
-                        </div>
-                    ) : null}
-                </Card>
+                <tr key={enrollment.id} role="row" className="border-b border-line tabular-nums">
+                    <td role="cell" className="py-3 pr-6 font-semibold">{enrollment.studentId}</td>
+                    <td role="cell" className="py-3 text-ink-muted">{enrollment.id}</td>
+                </tr>
             ))}
-        </div>
+        </Table>
     );
 }

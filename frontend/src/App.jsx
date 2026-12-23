@@ -6,8 +6,10 @@ import EnrollmentsPage from "./pages/EnrollmentsPage";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Users from "./pages/Users";
-import Button from "./components/ui/Button";
-import Card from "./components/ui/Card";
+import AppShell from "./components/ui/AppShell";
+import { ButtonLink } from "./components/ui/Button";
+import PageHeader from "./components/ui/PageHeader";
+import Skeleton, { SkeletonRows } from "./components/ui/Skeleton";
 
 const DASHBOARD_PATH = "/dashboard";
 const LOGIN_PATH = "/login";
@@ -54,40 +56,78 @@ function buildLoginNotice(search) {
     const email = params.get("email");
 
     if (email) {
-        return `Account created for ${email}. Please sign in.`;
+        return `Account created for ${email}. Sign in to continue.`;
     }
 
-    return "Account created successfully. Please sign in.";
+    return "Account created. Sign in to continue.";
 }
 
-function FullScreenMessage({ text }) {
+/** Stands in for the signed-in layout while the stored session is checked. */
+function SessionSkeleton() {
     return (
-        <div className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 text-zinc-100">
-            <Card className="px-6 py-4 text-sm text-zinc-300">{text}</Card>
-        </div>
+        <>
+            <div aria-hidden="true" className="border-b border-line bg-surface">
+                <div className="mx-auto flex h-17 w-full max-w-page items-center gap-3 px-4 md:px-8">
+                    <Skeleton className="size-9" />
+                    <Skeleton className="h-5 w-48" />
+                </div>
+            </div>
+            <main className="mx-auto w-full max-w-page px-4 pt-8 pb-16 md:px-8">
+                <h1 className="sr-only">Course Management</h1>
+                <Skeleton className="mb-6 h-10 w-56" />
+                <SkeletonRows rows={3} label="Checking your session" />
+            </main>
+        </>
     );
 }
 
-function FeaturePlaceholder({ title, onBack }) {
+function PageMessage({ title, message, onNavigate }) {
     return (
-        <div className="min-h-screen bg-zinc-950 px-4 py-8 text-zinc-100">
-            <Card className="mx-auto max-w-2xl space-y-4 text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-800 text-2xl">
-                    ⚠️
-                </div>
-                <div className="space-y-2">
-                    <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">{title}</h1>
-                    <p className="text-sm leading-6 text-zinc-300">
-                        This page is the next step after dashboard navigation and can be implemented incrementally.
-                    </p>
-                </div>
-                <div className="flex justify-center">
-                    <Button type="button" variant="primary" onClick={onBack}>
-                        Back to Dashboard
-                    </Button>
-                </div>
-            </Card>
-        </div>
+        <>
+            <PageHeader title={title} />
+            <div className="border-y border-line py-10">
+                <p className="max-w-prose text-ink-muted">{message}</p>
+                <ButtonLink to={DASHBOARD_PATH} onNavigate={onNavigate} variant="primary" className="mt-5">
+                    Go to dashboard
+                </ButtonLink>
+            </div>
+        </>
+    );
+}
+
+function SignedInPage({ location, user, onNavigate }) {
+    if (location.pathname === DASHBOARD_PATH) {
+        return <Dashboard user={user} onNavigate={onNavigate} />;
+    }
+
+    if (location.pathname === "/users") {
+        if (user?.role !== "ADMIN") {
+            return (
+                <PageMessage
+                    title="Only admins can manage users"
+                    message="Your account does not have the admin role. An existing admin can change it on the Users page."
+                    onNavigate={onNavigate}
+                />
+            );
+        }
+
+        return <Users />;
+    }
+
+    if (location.pathname === "/courses") {
+        return <CoursesPage onNavigate={onNavigate} />;
+    }
+
+    if (location.pathname === "/enrollments") {
+        return <EnrollmentsPage onNavigate={onNavigate} search={location.search} />;
+    }
+
+    return (
+        <PageMessage
+            title="Page not found"
+            message="No page exists at this address. Check the link for typing mistakes, or use the menu above."
+            onNavigate={onNavigate}
+        />
     );
 }
 
@@ -137,7 +177,7 @@ export default function App() {
     }, [status, isAuthenticated, location.pathname, location.search, navigate]);
 
     if (status === "loading") {
-        return <FullScreenMessage text="Restoring session..." />;
+        return <SessionSkeleton />;
     }
 
     if (!isAuthenticated) {
@@ -149,28 +189,19 @@ export default function App() {
             return <Register onNavigate={navigate} />;
         }
 
-        return <Login onSuccessRedirect={redirectTo} onNavigate={navigate} notice={loginNotice} />;
+        return (
+            <Login
+                onSuccessRedirect={redirectTo}
+                onNavigate={navigate}
+                notice={loginNotice}
+                initialEmail={params.get("email") ?? ""}
+            />
+        );
     }
 
-    if (location.pathname === DASHBOARD_PATH) {
-        return <Dashboard user={currentUser} onLogout={logout} onNavigate={navigate} />;
-    }
-
-    if (location.pathname === "/users") {
-        if (currentUser?.role !== "ADMIN") {
-            return <FeaturePlaceholder title="403 - Admin access required" onBack={() => navigate(DASHBOARD_PATH)} />;
-        }
-
-        return <Users onNavigate={navigate} />;
-    }
-
-    if (location.pathname === "/courses") {
-        return <CoursesPage onNavigate={navigate} />;
-    }
-
-    if (location.pathname === "/enrollments") {
-        return <EnrollmentsPage onNavigate={navigate} search={location.search} />;
-    }
-
-    return <FeaturePlaceholder title="Page not found" onBack={() => navigate(DASHBOARD_PATH, { replace: true })} />;
+    return (
+        <AppShell user={currentUser} pathname={location.pathname} onNavigate={navigate} onLogout={logout}>
+            <SignedInPage location={location} user={currentUser} onNavigate={navigate} />
+        </AppShell>
+    );
 }

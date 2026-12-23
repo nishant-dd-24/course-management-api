@@ -1,5 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Button from "../ui/Button";
+import { TextAreaField, TextField } from "../ui/Field";
+import Notice from "../ui/Notice";
+import { formatCount, formatNumber } from "../../lib/format";
+import { useFocusFirstError } from "../../lib/useFocusFirstError";
+
+// Limits enforced by the API.
+const MAX_TITLE_LENGTH = 100;
+const MAX_DESCRIPTION_LENGTH = 2000;
+const DEFAULT_SEATS = 20;
 
 function normalizeInitialValues(initialValues) {
     return {
@@ -9,6 +18,36 @@ function normalizeInitialValues(initialValues) {
     };
 }
 
+function validate(values, seatsTaken) {
+    const errors = {};
+    const title = values.title.trim();
+    const description = values.description.trim();
+
+    if (!title) {
+        errors.title = "Enter a title.";
+    } else if (title.length > MAX_TITLE_LENGTH) {
+        errors.title = `Shorten the title to ${MAX_TITLE_LENGTH} characters or fewer (now ${title.length}).`;
+    }
+
+    if (!description) {
+        errors.description = "Enter a description.";
+    } else if (description.length > MAX_DESCRIPTION_LENGTH) {
+        errors.description = `Shorten the description to ${formatNumber(MAX_DESCRIPTION_LENGTH)} characters or fewer.`;
+    }
+
+    if (values.maxSeats) {
+        const seats = Number(values.maxSeats);
+
+        if (!Number.isInteger(seats) || seats < 1) {
+            errors.maxSeats = "Enter a whole number of 1 or more.";
+        } else if (seats < seatsTaken) {
+            errors.maxSeats = `${formatCount(seatsTaken, "seat is", "seats are")} already taken. Enter ${formatNumber(seatsTaken)} or more.`;
+        }
+    }
+
+    return errors;
+}
+
 export default function CourseForm({
     mode,
     initialValues,
@@ -16,45 +55,53 @@ export default function CourseForm({
     submitError,
     onSubmit,
     onCancel,
+    onDirtyChange,
+    isConfirmingDiscard,
+    onKeepEditing,
+    onDiscard,
 }) {
-    const [values, setValues] = useState(() => normalizeInitialValues(initialValues));
+    const [initial] = useState(() => normalizeInitialValues(initialValues));
+    const [values, setValues] = useState(initial);
     const [fieldErrors, setFieldErrors] = useState({});
+    const [formRef, focusFirstError] = useFocusFirstError(fieldErrors);
 
-    const canSubmit = useMemo(() => {
-        if (isSubmitting) {
-            return false;
-        }
+    const isEdit = mode === "edit";
+    const seatsTaken = isEdit ? initialValues.maxSeats - initialValues.availableSeats : 0;
+    const isDirty = Object.keys(initial).some((field) => values[field] !== initial[field]);
 
-        return values.title.trim().length > 0 && values.description.trim().length > 0;
-    }, [values, isSubmitting]);
+    useEffect(() => {
+        onDirtyChange(isDirty);
+    }, [isDirty, onDirtyChange]);
 
-    function setField(field, value) {
-        setValues((prev) => ({ ...prev, [field]: value }));
-        setFieldErrors((prev) => {
-            if (!prev[field]) return prev;
-            const next = { ...prev };
-            delete next[field];
-            return next;
-        });
-    }
-
-    function validate() {
-        const nextErrors = {};
-        if (!values.title.trim()) nextErrors.title = "Title is required.";
-        if (!values.description.trim()) nextErrors.description = "Description is required.";
-        if (values.maxSeats) {
-            const numericSeats = Number(values.maxSeats);
-            if (!Number.isFinite(numericSeats) || numericSeats < 1) {
-                nextErrors.maxSeats = "Max seats must be at least 1.";
-            }
-        }
-        setFieldErrors(nextErrors);
-        return Object.keys(nextErrors).length === 0;
+    function fieldProps(field) {
+        return {
+            value: values[field],
+            error: fieldErrors[field],
+            onChange: (event) => {
+                setValues((prev) => ({ ...prev, [field]: event.target.value }));
+                setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+            },
+            onBlur: () => {
+                // Leave fields alone that have not been filled in yet; submitting checks them.
+                if (values[field]) {
+                    setFieldErrors((prev) => ({ ...prev, [field]: validate(values, seatsTaken)[field] }));
+                }
+            },
+        };
     }
 
     function handleSubmit(event) {
         event.preventDefault();
-        if (!validate()) return;
+        if (isSubmitting) return;
+
+        const errors = validate(values, seatsTaken);
+        setFieldErrors(errors);
+
+        if (Object.keys(errors).length > 0) {
+            focusFirstError();
+            return;
+        }
+
         onSubmit({
             title: values.title.trim(),
             description: values.description.trim(),
@@ -63,59 +110,49 @@ export default function CourseForm({
     }
 
     return (
-        <form className="space-y-5" onSubmit={handleSubmit}>
-            {submitError ? (
-                <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm text-red-400">
-                    {submitError}
-                </p>
-            ) : null}
+        <form ref={formRef} noValidate className="space-y-5" onSubmit={handleSubmit}>
+            {submitError ? <Notice title={isEdit ? "Changes not saved" : "Course not created"}>{submitError}</Notice> : null}
 
-            <label className="block text-sm">
-                <span className="mb-1.5 block font-medium text-zinc-300">Title</span>
-                <input
-                    className="w-full rounded-lg border border-zinc-700 bg-zinc-950/50 px-3 py-2 text-zinc-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50"
-                    value={values.title}
-                    onChange={(event) => setField("title", event.target.value)}
-                    placeholder="Java Backend Mastery"
-                    required
+            <TextField label="Title" data-autofocus {...fieldProps("title")} />
+
+            <TextAreaField
+                label="Description"
+                rows={6}
+                hint={`${formatNumber(values.description.trim().length)} of ${formatNumber(MAX_DESCRIPTION_LENGTH)} characters`}
+                {...fieldProps("description")}
+            />
+
+            <TextField
+                label="Seats"
+                optional
+                type="number"
+                inputMode="numeric"
+                min="1"
+                hint={isEdit
+                    ? `Leave blank to keep ${formatCount(initialValues.maxSeats, "seat")}.`
+                    : `Leave blank for ${DEFAULT_SEATS} seats.`}
+                {...fieldProps("maxSeats")}
+            />
+
+            {isConfirmingDiscard ? (
+                <Notice
+                    tone="warning"
+                    title="Discard what you typed?"
+                    action={(
+                        <div className="flex flex-wrap gap-2">
+                            <Button size="sm" onClick={onKeepEditing}>Keep editing</Button>
+                            <Button size="sm" variant="danger" onClick={onDiscard}>Discard changes</Button>
+                        </div>
+                    )}
                 />
-                {fieldErrors.title ? <span className="mt-1.5 block text-xs text-red-400">{fieldErrors.title}</span> : null}
-            </label>
-
-            <label className="block text-sm">
-                <span className="mb-1.5 block font-medium text-zinc-300">Description</span>
-                <textarea
-                    className="min-h-[100px] w-full rounded-lg border border-zinc-700 bg-zinc-950/50 px-3 py-2 text-zinc-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50"
-                    value={values.description}
-                    onChange={(event) => setField("description", event.target.value)}
-                    rows={3}
-                    placeholder="Build production-grade APIs with Spring Boot"
-                    required
-                />
-                {fieldErrors.description ? <span className="mt-1.5 block text-xs text-red-400">{fieldErrors.description}</span> : null}
-            </label>
-
-            <label className="block text-sm">
-                <span className="mb-1.5 block font-medium text-zinc-300">Max seats (optional)</span>
-                <input
-                    className="w-full rounded-lg border border-zinc-700 bg-zinc-950/50 px-3 py-2 text-zinc-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50"
-                    value={values.maxSeats}
-                    onChange={(event) => setField("maxSeats", event.target.value)}
-                    type="number"
-                    min="1"
-                    placeholder="Unlimited"
-                />
-                {fieldErrors.maxSeats ? <span className="mt-1.5 block text-xs text-red-400">{fieldErrors.maxSeats}</span> : null}
-            </label>
-
-            <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" onClick={onCancel} variant="ghost">
-                    Cancel
-                </Button>
-                <Button type="submit" disabled={!canSubmit} variant="primary" isLoading={isSubmitting}>
-                    {mode === "edit" ? "Save changes" : "Create course"}
-                </Button>
-            </div>
+            ) : (
+                <div className="flex flex-wrap justify-end gap-2">
+                    <Button onClick={onCancel}>Cancel</Button>
+                    <Button type="submit" variant="primary" isLoading={isSubmitting}>
+                        {isEdit ? "Save changes" : "Create course"}
+                    </Button>
+                </div>
+            )}
         </form>
     );
 }

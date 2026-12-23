@@ -1,4 +1,5 @@
-import { ApiError, apiFetch } from "./client";
+import { apiFetch } from "./client";
+import { describeError } from "../lib/errors";
 
 function toQuery(params = {}) {
     const query = new URLSearchParams();
@@ -35,23 +36,10 @@ export function fetchCourseEnrollments(courseId, params = {}) {
     return apiFetch(`/enrollments/${courseId}${toQuery(params)}`);
 }
 
-export function mapEnrollmentError(error) {
-    if (error instanceof ApiError && error.status === 403) {
-        return "You are not allowed to perform this action.";
-    }
-
-    if (error instanceof ApiError && error.status === 404) {
-        return "Enrollment or course not found.";
-    }
-
-    if (error instanceof ApiError && error.status === 409) {
-        return error.message || "Already enrolled or course seats are full.";
-    }
-
-    if (error instanceof ApiError && error.status === 400) {
-        return error.message || "Invalid request. Please check your input.";
-    }
-
-    return "Unable to process enrollment right now.";
+export function mapEnrollmentError(error, byStatus = {}) {
+    return describeError(error, {
+        404: "The course or enrollment no longer exists. Reload the page to see the current list.",
+        409: "You are already enrolled in this course.",
+        ...byStatus,
+    });
 }
-

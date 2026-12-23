@@ -1,68 +1,63 @@
-import Badge from "./Badge";
+import { cn } from "../../lib/cn";
+import AppLink from "./AppLink";
 import Button from "./Button";
 
-function getNavItems(role) {
-    if (role === "ADMIN") {
-        return [
-            { label: "Dashboard", path: "/dashboard" },
-            { label: "Courses", path: "/courses" },
-            { label: "Users", path: "/users" },
-        ];
-    }
+const DASHBOARD = { label: "Dashboard", path: "/dashboard" };
+const COURSES = { label: "Courses", path: "/courses" };
 
-    return [
-        { label: "Dashboard", path: "/dashboard" },
-        { label: "Courses", path: "/courses" },
-        { label: "Enrollments", path: "/enrollments" },
-    ];
+function getNavItems(role) {
+    return role === "ADMIN"
+        ? [DASHBOARD, COURSES, { label: "Users", path: "/users" }]
+        : [DASHBOARD, COURSES, { label: "Enrollments", path: "/enrollments" }];
 }
 
-export default function Navigation({ user, onNavigate, onLogout }) {
-    const items = getNavItems(user?.role);
-    const pathname = window.location.pathname;
-
+export default function Navigation({ user, pathname, onNavigate, onLogout }) {
     return (
-        <header className="border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur supports-[backdrop-filter]:bg-zinc-950/75">
-            <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 lg:flex-row lg:items-center lg:justify-between">
-                <button
-                    type="button"
-                    onClick={() => onNavigate?.("/dashboard")}
-                    className="flex items-center gap-3 rounded-2xl px-2 py-1 text-left transition hover:bg-zinc-900/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30"
+        <header className="border-b border-line bg-surface">
+            <div className="mx-auto flex w-full max-w-page flex-wrap items-center justify-between gap-x-6 px-4 pt-3 md:px-8 md:py-3">
+                <AppLink
+                    to="/dashboard"
+                    onNavigate={onNavigate}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-control md:flex-none"
                 >
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center">
-                        <img src="/logo.png" alt="Course Management Logo" className="h-full w-full object-contain" />
-                    </div>
-                    <div>
-                        <p className="text-xs font-semibold uppercase tracking-[0.24em] text-zinc-500">Course Management</p>
-                        <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-zinc-100">{user?.name ?? "User"}</span>
-                            <Badge variant={user?.role?.toLowerCase() ?? "neutral"}>{user?.role ?? "UNKNOWN"}</Badge>
-                        </div>
-                    </div>
-                </button>
+                    <img src="/logo-mark.png" alt="" width="36" height="36" className="size-9 shrink-0" />
+                    <span className="min-w-0">
+                        <span className="block font-heading text-base font-semibold">Course Management</span>
+                        <span className="flex text-sm text-ink-muted md:max-w-56 lg:max-w-80">
+                            <bdi title={user?.name} className="truncate">{user?.name ?? "Unnamed user"}</bdi>
+                            <span className="shrink-0 whitespace-pre">, {user?.role?.toLowerCase() ?? "no role"}</span>
+                        </span>
+                    </span>
+                </AppLink>
 
-                <nav className="flex flex-wrap items-center gap-2">
-                    {items.map((item) => {
-                        const isActive = pathname === item.path || pathname.startsWith(`${item.path}/`);
+                <nav aria-label="Main" className="order-last -mx-3 basis-full md:order-none md:mx-0 md:ml-auto md:basis-auto">
+                    <ul className="flex">
+                        {getNavItems(user?.role).map(({ label, path }) => {
+                            const isCurrent = pathname === path;
 
-                        return (
-                            <Button
-                                key={item.path}
-                                variant={isActive ? "primary" : "ghost"}
-                                size="sm"
-                                onClick={() => onNavigate?.(item.path)}
-                            >
-                                {item.label}
-                            </Button>
-                        );
-                    })}
-
-                    <Button variant="outline" size="sm" onClick={onLogout} className="border-zinc-700/90 text-zinc-300 ml-2">
-                        Logout
-                    </Button>
+                            return (
+                                <li key={path}>
+                                    <AppLink
+                                        to={path}
+                                        onNavigate={onNavigate}
+                                        aria-current={isCurrent ? "page" : undefined}
+                                        className={cn(
+                                            "flex min-h-11 items-center rounded-control px-3 transition-colors duration-150 ease-out hover:bg-raised active:bg-line",
+                                            isCurrent
+                                                ? "font-semibold text-ink underline decoration-accent decoration-2 underline-offset-8"
+                                                : "text-ink-muted hover:text-ink"
+                                        )}
+                                    >
+                                        {label}
+                                    </AppLink>
+                                </li>
+                            );
+                        })}
+                    </ul>
                 </nav>
+
+                <Button size="sm" onClick={onLogout}>Log out</Button>
             </div>
         </header>
     );
 }
-

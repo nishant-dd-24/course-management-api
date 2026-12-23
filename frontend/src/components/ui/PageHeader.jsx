@@ -1,14 +1,18 @@
-export default function PageHeader({ title, subtitle, actions, eyebrow }) {
-    return (
-        <div className="flex flex-col gap-4 border-b border-zinc-800/80 pb-6 md:flex-row md:items-end md:justify-between">
-            <div className="space-y-2">
-                {eyebrow ? <p className="text-[0.7rem] font-semibold uppercase tracking-[0.15em] text-blue-500/80">{eyebrow}</p> : null}
-                <h1 className="text-3xl font-semibold tracking-tighter text-zinc-50 md:text-4xl">{title}</h1>
-                {subtitle ? <p className="max-w-2xl text-sm leading-6 text-zinc-400 md:text-base">{subtitle}</p> : null}
-            </div>
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 
-            {actions ? <div className="flex flex-wrap gap-3 md:justify-end">{actions}</div> : null}
+export const PAGE_TITLE_ID = "page-title";
+
+/** `summary` is a fact about the page, such as a count. Leave it out rather than restating the title. */
+export default function PageHeader({ title, summary, actions }) {
+    useDocumentTitle(title);
+
+    return (
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 pb-6">
+            <div className="min-w-0">
+                <h1 id={PAGE_TITLE_ID} tabIndex={-1} className="text-2xl">{title}</h1>
+                {summary ? <p className="mt-1 text-ink-muted tabular-nums">{summary}</p> : null}
+            </div>
+            {actions}
         </div>
     );
 }
-

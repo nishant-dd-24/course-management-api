@@ -1,246 +1,303 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fetchMyCourses } from "../api/courses";
+import { fetchActiveCourses, fetchMyCourses } from "../api/courses";
 import {
     fetchCourseEnrollments,
     fetchMyEnrollments,
     mapEnrollmentError,
     unenrollFromCourse,
 } from "../api/enrollments";
-import EnrollmentList from "../components/enrollments/EnrollmentList";
+import { CourseRoster, StudentEnrollments } from "../components/enrollments/EnrollmentList";
 import { useAuth } from "../auth/AuthContext";
-import Button from "../components/ui/Button";
-import Card from "../components/ui/Card";
+import Button, { ButtonLink } from "../components/ui/Button";
+import ConfirmDialog from "../components/ui/ConfirmDialog";
 import EmptyState from "../components/ui/EmptyState";
+import { SelectField } from "../components/ui/Field";
+import Notice from "../components/ui/Notice";
 import PageHeader from "../components/ui/PageHeader";
-import Skeleton from "../components/ui/Skeleton";
+import Pagination from "../components/ui/Pagination";
+import { SkeletonRows } from "../components/ui/Skeleton";
 import { useToast } from "../components/ui/ToastContext";
-import { ShieldAlert } from "lucide-react";
+import { formatCount } from "../lib/format";
 
 const PAGE_SIZE = 10;
-
-function getCourseIdFromSearch(search) {
-    const params = new URLSearchParams(search || "");
-    const courseId = params.get("courseId");
-    return courseId ? String(courseId) : "";
-}
+// Without a sort order the database may reorder rows after an update, so pages could repeat or skip entries.
+const SORT_ORDER = { sortBy: "ID" };
+const COURSE_LOOKUP = { page: 0, size: 50, ...SORT_ORDER };
 
 export default function EnrollmentsPage({ onNavigate, search = "" }) {
     const { currentUser } = useAuth();
     const role = currentUser?.role ?? "STUDENT";
-    const toast = useToast();
 
+    if (role === "ADMIN") {
+        return <AdminEnrollments onNavigate={onNavigate} />;
+    }
+
+    return role === "INSTRUCTOR"
+        ? <InstructorEnrollments onNavigate={onNavigate} search={search} />
+        : <MyEnrollments onNavigate={onNavigate} />;
+}
+
+function AdminEnrollments({ onNavigate }) {
+    return (
+        <>
+            <PageHeader title="Enrollments" />
+            <EmptyState
+                title="Admins cannot see enrollments"
+                description="Only the student and the course's instructor can. The Courses page shows how many seats are taken in each course."
+                actionLabel="View courses"
+                onAction={() => onNavigate?.("/courses")}
+            />
+        </>
+    );
+}
+
+function MyEnrollments({ onNavigate }) {
+    const toast = useToast();
     const [page, setPage] = useState(0);
     const [enrollmentsPage, setEnrollmentsPage] = useState(null);
+    const [titles, setTitles] = useState(() => new Map());
     const [isLoading, setIsLoading] = useState(true);
-    const [isActionLoading, setIsActionLoading] = useState(false);
-
-    const [instructorCourses, setInstructorCourses] = useState([]);
-    const initialCourseIdFromSearch = useMemo(() => getCourseIdFromSearch(search), [search]);
-    const [selectedCourseId, setSelectedCourseId] = useState(() => initialCourseIdFromSearch);
-
-    const query = useMemo(() => ({ page, size: PAGE_SIZE }), [page]);
-
-    const loadInstructorCourses = useCallback(async () => {
-        if (role !== "INSTRUCTOR") return;
-
-        try {
-            const response = await fetchMyCourses({ page: 0, size: 50 });
-            const courses = response?.content ?? [];
-            setInstructorCourses(courses);
-
-            const preferredFromUrl = initialCourseIdFromSearch
-                ? courses.find((course) => String(course.id) === initialCourseIdFromSearch)
-                : null;
-
-            setSelectedCourseId((current) => {
-                if (current && courses.some((course) => String(course.id) === String(current))) return String(current);
-                if (preferredFromUrl) return String(preferredFromUrl.id);
-                if (courses.length > 0) return String(courses[0].id);
-                return "";
-            });
-        } catch (loadError) {
-            toast.error("Failed to load courses", mapEnrollmentError(loadError));
-        }
-    }, [role, initialCourseIdFromSearch, toast]);
+    const [loadError, setLoadError] = useState("");
+    const [toUnenroll, setToUnenroll] = useState(null);
+    const [isUnenrolling, setIsUnenrolling] = useState(false);
 
     const loadEnrollments = useCallback(async () => {
         setIsLoading(true);
+        setLoadError("");
         try {
-            let data;
-            if (role === "INSTRUCTOR") {
-                if (!selectedCourseId) {
-                    setEnrollmentsPage({ content: [], pageNumber: 0, totalPages: 0, hasNext: false, hasPrevious: false });
-                    return;
-                }
-                data = await fetchCourseEnrollments(selectedCourseId, query);
-            } else {
-                data = await fetchMyEnrollments(query);
-            }
-            setEnrollmentsPage(data);
-        } catch (loadError) {
-            toast.error("Failed to load enrollments", mapEnrollmentError(loadError));
+            const [enrollments, courses] = await Promise.all([
+                fetchMyEnrollments({ page, size: PAGE_SIZE, ...SORT_ORDER }),
+                // Titles are a convenience: without them the list still works with course ids.
+                fetchActiveCourses(COURSE_LOOKUP).catch(() => null),
+            ]);
+            setEnrollmentsPage(enrollments);
+            setTitles(new Map((courses?.content ?? []).map((course) => [course.id, course.title])));
+        } catch (error) {
+            setLoadError(mapEnrollmentError(error));
         } finally {
             setIsLoading(false);
         }
-    }, [role, query, selectedCourseId, toast]);
-
-    useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
-        loadInstructorCourses();
-    }, [loadInstructorCourses]);
+    }, [page]);
 
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
         loadEnrollments();
     }, [loadEnrollments]);
 
-    async function handleUnenroll(enrollment) {
-        setIsActionLoading(true);
+    async function handleUnenroll() {
+        const { enrollment, name } = toUnenroll;
+        setIsUnenrolling(true);
         try {
             await unenrollFromCourse(enrollment.courseId);
-            toast.success("Success", "Unenrolled successfully.");
-            setEnrollmentsPage((prev) => {
-                if (!prev) return prev;
-                return {
+            toast.success("Unenrolled", `You left "${name}".`);
+
+            const remaining = enrollmentsPage.content.filter((item) => item.id !== enrollment.id);
+
+            if (remaining.length === 0 && page > 0) {
+                setPage(page - 1);
+            } else {
+                setEnrollmentsPage((prev) => ({
                     ...prev,
-                    content: (prev.content ?? []).filter((item) => item.id !== enrollment.id),
-                    numberOfElements: Math.max((prev.numberOfElements ?? 1) - 1, 0),
-                    totalElements: Math.max((prev.totalElements ?? 1) - 1, 0),
-                };
-            });
-        } catch (actionError) {
-            toast.error("Failed to unenroll", mapEnrollmentError(actionError));
+                    content: remaining,
+                    numberOfElements: remaining.length,
+                    totalElements: Math.max(prev.totalElements - 1, 0),
+                }));
+            }
+        } catch (error) {
+            toast.error(`Still enrolled in "${name}"`, mapEnrollmentError(error));
         } finally {
-            setIsActionLoading(false);
+            setIsUnenrolling(false);
+            setToUnenroll(null);
         }
-    }
-
-    if (role === "ADMIN") {
-        return (
-            <div className="min-h-screen bg-zinc-950 px-4 py-8 text-zinc-100">
-                <main className="mx-auto w-full max-w-6xl space-y-6">
-                    <PageHeader
-                        eyebrow="Administration"
-                        title="Enrollments"
-                        subtitle="Enrollment detail views are not enabled for administrators yet."
-                        actions={(
-                            <Button type="button" variant="outline" size="sm" onClick={() => onNavigate?.("/dashboard")}>Dashboard</Button>
-                        )}
-                    />
-
-                    <EmptyState
-                        icon={ShieldAlert}
-                        title="Admin enrollment view unavailable"
-                        description="You can still navigate to the dashboard or manage courses, but the admin enrollment view is not exposed yet."
-                        actionLabel="Back to dashboard"
-                        actionVariant="outline"
-                        onAction={() => onNavigate?.("/dashboard")}
-                    />
-                </main>
-            </div>
-        );
     }
 
     const enrollments = enrollmentsPage?.content ?? [];
 
     return (
-        <div className="min-h-screen bg-zinc-950 text-zinc-100">
-            <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
-                <PageHeader
-                    eyebrow={role === "INSTRUCTOR" ? "Instructor workspace" : "Student workspace"}
-                    title="Enrollments"
-                    subtitle={role === "INSTRUCTOR"
-                        ? "Inspect student enrollments for the courses you own."
-                        : "Review the courses you are enrolled in and manage your active enrollments."}
-                    actions={(
-                        <div className="flex gap-2">
-                            <Button type="button" variant="outline" size="sm" onClick={() => onNavigate?.("/dashboard")}>Dashboard</Button>
-                            <Button type="button" variant="outline" size="sm" onClick={() => onNavigate?.("/courses")}>Courses</Button>
+        <>
+            <PageHeader
+                title="Enrollments"
+                summary={enrollmentsPage?.totalElements > 0 ? `You are enrolled in ${formatCount(enrollmentsPage.totalElements, "course")}` : null}
+            />
+
+            <ConfirmDialog
+                request={toUnenroll && {
+                    title: "Unenroll from this course?",
+                    description: `Your seat in "${toUnenroll.name}" becomes free for someone else. If the course fills up, you cannot get it back.`,
+                    confirmLabel: "Unenroll",
+                }}
+                isBusy={isUnenrolling}
+                onConfirm={handleUnenroll}
+                onCancel={() => setToUnenroll(null)}
+            />
+
+            {loadError ? (
+                <Notice
+                    title="Enrollments did not load"
+                    action={<Button size="sm" onClick={loadEnrollments}>Load enrollments again</Button>}
+                >
+                    {loadError}
+                </Notice>
+            ) : isLoading ? (
+                <SkeletonRows rows={3} hasText={false} label="Loading enrollments" />
+            ) : enrollments.length === 0 ? (
+                <EmptyState
+                    title="No enrollments yet"
+                    description="Courses you enroll in are listed here."
+                    actionLabel="Browse courses"
+                    onAction={() => onNavigate?.("/courses")}
+                />
+            ) : (
+                <StudentEnrollments
+                    enrollments={enrollments}
+                    titles={titles}
+                    onUnenroll={(enrollment, name) => setToUnenroll({ enrollment, name })}
+                />
+            )}
+
+            {loadError ? null : (
+                <Pagination pageData={enrollmentsPage} isLoading={isLoading} onChange={setPage} label="Enrollment pages" />
+            )}
+        </>
+    );
+}
+
+function InstructorEnrollments({ onNavigate, search }) {
+    const [courses, setCourses] = useState(null);
+    const [coursesError, setCoursesError] = useState("");
+
+    const loadCourses = useCallback(async () => {
+        setCoursesError("");
+        try {
+            const response = await fetchMyCourses(COURSE_LOOKUP);
+            setCourses(response?.content ?? []);
+        } catch (error) {
+            setCoursesError(mapEnrollmentError(error));
+        }
+    }, []);
+
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
+        loadCourses();
+    }, [loadCourses]);
+
+    // The URL holds the selection, so links from the Courses page, reloads and bookmarks all open the same course.
+    const requestedId = useMemo(() => new URLSearchParams(search).get("courseId"), [search]);
+    const selectedCourse = courses?.find((course) => String(course.id) === requestedId) ?? courses?.[0];
+
+    return (
+        <>
+            <PageHeader title="Enrollments" />
+
+            {coursesError ? (
+                <Notice
+                    title="Your courses did not load"
+                    action={<Button size="sm" onClick={loadCourses}>Load courses again</Button>}
+                >
+                    {coursesError}
+                </Notice>
+            ) : !courses ? (
+                <SkeletonRows rows={3} hasText={false} label="Loading your courses" />
+            ) : !selectedCourse ? (
+                <EmptyState
+                    title="No courses yet"
+                    description="Create a course first. Students who enroll in it are listed here."
+                    actionLabel="Go to courses"
+                    onAction={() => onNavigate?.("/courses")}
+                />
+            ) : (
+                <>
+                    <SelectField
+                        label="Course"
+                        className="mb-8 max-w-roster"
+                        value={String(selectedCourse.id)}
+                        onChange={(event) => {
+                            onNavigate?.(`/enrollments?courseId=${encodeURIComponent(event.target.value)}`, { replace: true });
+                        }}
+                    >
+                        {courses.map((course) => (
+                            <option key={course.id} value={course.id}>
+                                {course.isActive ? course.title : `Inactive: ${course.title}`}
+                            </option>
+                        ))}
+                    </SelectField>
+
+                    {selectedCourse.isActive ? (
+                        <Roster key={selectedCourse.id} course={selectedCourse} />
+                    ) : (
+                        <div className="border-y border-line py-10">
+                            <h2 className="text-xl">This course is inactive</h2>
+                            <p className="mt-2 max-w-prose text-ink-muted">
+                                Enrollments are only listed for active courses. Activate it on the Courses page to see who enrolled.
+                            </p>
+                            <ButtonLink to="/courses" onNavigate={onNavigate} variant="primary" className="mt-5">
+                                Go to courses
+                            </ButtonLink>
                         </div>
                     )}
-                />
+                </>
+            )}
+        </>
+    );
+}
 
-                {role === "INSTRUCTOR" ? (
-                    <Card className="space-y-4">
-                        <div>
-                            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-zinc-500">Course selector</p>
-                            <h2 className="mt-2 text-lg font-semibold tracking-tight text-zinc-50">Choose a course to inspect</h2>
-                        </div>
+function Roster({ course }) {
+    const [page, setPage] = useState(0);
+    const [rosterPage, setRosterPage] = useState(null);
+    const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
 
-                        <label className="block max-w-sm text-sm">
-                            <span className="mb-1.5 block font-medium text-zinc-400">Select course</span>
-                            <select
-                                className="w-full rounded-lg border border-zinc-700 bg-zinc-950/80 px-3 py-2.5 text-zinc-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50"
-                                value={selectedCourseId}
-                                onChange={(event) => {
-                                    setSelectedCourseId(event.target.value);
-                                    setPage(0);
-                                }}
-                            >
-                                {instructorCourses.length === 0 ? <option value="">No courses found</option> : null}
-                                {instructorCourses.map((course) => (
-                                    <option key={course.id} value={course.id}>{course.title}</option>
-                                ))}
-                            </select>
-                        </label>
-                    </Card>
-                ) : null}
+    const loadRoster = useCallback(async () => {
+        setIsLoading(true);
+        setLoadError("");
+        try {
+            // Without isActive the API also returns students who have since left the course.
+            setRosterPage(await fetchCourseEnrollments(course.id, { page, size: PAGE_SIZE, isActive: true, ...SORT_ORDER }));
+        } catch (error) {
+            setLoadError(mapEnrollmentError(error));
+        } finally {
+            setIsLoading(false);
+        }
+    }, [course.id, page]);
 
-                {isLoading ? (
-                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                        {Array.from({ length: 3 }).map((_, i) => (
-                            <Skeleton key={i} className="h-40 w-full rounded-2xl" />
-                        ))}
-                    </div>
-                ) : (
-                    <EnrollmentList
-                        enrollments={enrollments}
-                        mode={role === "INSTRUCTOR" ? "instructor" : "student"}
-                        onUnenroll={handleUnenroll}
-                        isActionLoading={isActionLoading}
-                        emptyState={role === "INSTRUCTOR"
-                            ? {
-                                title: "No enrollments yet",
-                                description: "No students have enrolled in the selected course yet.",
-                            }
-                            : {
-                                title: "No enrollments yet",
-                                description: "You are not enrolled in any courses yet.",
-                                actionLabel: "Browse courses",
-                                actionVariant: "primary",
-                                onAction: () => onNavigate?.("/courses"),
-                            }}
-                    />
-                )}
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
+        loadRoster();
+    }, [loadRoster]);
 
-                {!isLoading && enrollmentsPage && enrollmentsPage.totalPages > 1 ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-3 text-sm text-zinc-400">
-                        <div>
-                            Page {enrollmentsPage.pageNumber + 1} of {Math.max(enrollmentsPage.totalPages, 1)}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                                disabled={enrollmentsPage.hasPrevious === false && page === 0}
-                            >
-                                Previous
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPage((prev) => prev + 1)}
-                                disabled={enrollmentsPage.hasNext === false}
-                            >
-                                Next
-                            </Button>
-                        </div>
-                    </div>
-                ) : null}
-            </main>
+    if (loadError) {
+        return (
+            <Notice
+                title="Enrollments did not load"
+                action={<Button size="sm" onClick={loadRoster}>Load enrollments again</Button>}
+            >
+                {loadError}
+            </Notice>
+        );
+    }
+
+    if (!isLoading && rosterPage.content.length === 0) {
+        return (
+            <EmptyState
+                title="No students yet"
+                description="Nobody is enrolled in this course. Students are listed here as soon as they enroll."
+            />
+        );
+    }
+
+    return (
+        <div className="max-w-roster">
+            {isLoading ? (
+                <SkeletonRows rows={5} hasText={false} label="Loading enrollments" />
+            ) : (
+                <>
+                    <p className="mb-3 text-ink-muted tabular-nums">
+                        {formatCount(rosterPage.totalElements, "student")} enrolled
+                    </p>
+                    <CourseRoster enrollments={rosterPage.content} courseTitle={course.title} />
+                </>
+            )}
+            <Pagination pageData={rosterPage} isLoading={isLoading} onChange={setPage} label="Enrollment pages" />
         </div>
     );
 }

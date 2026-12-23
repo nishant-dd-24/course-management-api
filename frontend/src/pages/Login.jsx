@@ -1,42 +1,56 @@
-import { useMemo, useState } from "react";
-import { ApiError } from "../api/client";
+import { useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import AuthShell from "../components/auth/AuthShell";
+import AppLink from "../components/ui/AppLink";
 import Button from "../components/ui/Button";
+import { TextField } from "../components/ui/Field";
+import Notice from "../components/ui/Notice";
+import { describeError } from "../lib/errors";
+import { useFocusFirstError } from "../lib/useFocusFirstError";
 
-function mapLoginError(error) {
-    if (error instanceof ApiError && error.status === 401) {
-        return "Incorrect email or password.";
-    }
+const LOGIN_ERRORS = {
+    401: "The email or password is wrong, or the account has been deactivated. Check both and try again.",
+    429: "Too many sign-in attempts. Wait a minute, then try again.",
+};
 
-    if (error instanceof ApiError && error.status === 429) {
-        return "Too many attempts. Please wait a moment and try again.";
-    }
-
-    return "Unable to sign in right now. Please try again.";
+function validate({ email, password }) {
+    const errors = {};
+    if (!email.trim()) errors.email = "Enter the email address you registered with.";
+    if (!password) errors.password = "Enter your password.";
+    return errors;
 }
 
-export default function Login({ onSuccessRedirect = "/dashboard", onNavigate, notice = "" }) {
+export default function Login({ onSuccessRedirect = "/dashboard", onNavigate, notice = "", initialEmail = "" }) {
     const { login } = useAuth();
 
-    const [email, setEmail] = useState("");
+    const [email, setEmail] = useState(initialEmail);
     const [password, setPassword] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState("");
+    const [fieldErrors, setFieldErrors] = useState({});
     const [showPassword, setShowPassword] = useState(false);
-
-    const canSubmit = useMemo(() => email.trim().length > 0 && password.length > 0 && !isSubmitting, [email, password, isSubmitting]);
+    const [formRef, focusFirstError] = useFocusFirstError(fieldErrors);
 
     const handleSubmit = async (event) => {
         event.preventDefault();
+        if (isSubmitting) return;
+
         setError("");
+        const errors = validate({ email, password });
+        setFieldErrors(errors);
+
+        if (Object.keys(errors).length > 0) {
+            focusFirstError();
+            return;
+        }
+
         setIsSubmitting(true);
 
         try {
             await login({ email: email.trim(), password });
             onNavigate?.(onSuccessRedirect, { replace: true });
         } catch (err) {
-            setError(mapLoginError(err));
+            setError(describeError(err, LOGIN_ERRORS));
         } finally {
             setIsSubmitting(false);
         }
@@ -44,74 +58,59 @@ export default function Login({ onSuccessRedirect = "/dashboard", onNavigate, no
 
     return (
         <AuthShell
-            variant="login"
-            title="Welcome back"
-            subtitle="Sign in to continue managing courses, enrollments, and your account."
+            title="Sign in"
             footer={(
                 <p>
-                    Don&apos;t have an account?{" "}
-                    <button
-                        type="button"
-                        className="text-blue-300 underline-offset-2 hover:underline"
-                        onClick={() => onNavigate?.("/register", { replace: true })}
+                    No account yet?{" "}
+                    <AppLink
+                        to="/register"
+                        onNavigate={(path) => onNavigate?.(path, { replace: true })}
+                        className="font-semibold text-accent underline underline-offset-4 hover:text-accent-hover"
                     >
-                        Register
-                    </button>
+                        Create an account
+                    </AppLink>
                 </p>
             )}
         >
-            {notice ? <p className="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{notice}</p> : null}
-            {error ? <p className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</p> : null}
+            {notice && !error ? <Notice tone="success" className="mb-5">{notice}</Notice> : null}
+            {error ? <Notice className="mb-5">{error}</Notice> : null}
 
-            <form className="space-y-5" onSubmit={handleSubmit}>
-                <label className="block text-sm">
-                    <span className="mb-1.5 block text-sm font-medium text-zinc-300">Email</span>
-                    <input
-                        className="w-full rounded-lg border border-zinc-700 bg-zinc-950/50 px-4 py-3 text-zinc-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50"
-                        placeholder="you@example.com"
-                        type="email"
-                        value={email}
-                        onChange={(event) => {
-                            setEmail(event.target.value);
-                            setError("");
-                        }}
-                        required
-                    />
-                </label>
+            <form ref={formRef} noValidate className="space-y-5" onSubmit={handleSubmit}>
+                <TextField
+                    label="Email"
+                    type="email"
+                    autoComplete="username"
+                    value={email}
+                    error={fieldErrors.email}
+                    onChange={(event) => {
+                        setEmail(event.target.value);
+                        setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                    }}
+                />
 
-                <label className="block text-sm">
-                    <span className="mb-1.5 block text-sm font-medium text-zinc-300">Password</span>
-                    <div className="flex gap-2">
-                        <input
-                            type={showPassword ? "text" : "password"}
-                            className="w-full rounded-lg border border-zinc-700 bg-zinc-950/50 px-4 py-3 text-zinc-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50"
-                            placeholder="Enter your password"
-                            value={password}
-                            onChange={(event) => {
-                                setPassword(event.target.value);
-                                setError("");
-                            }}
-                            required
-                        />
+                <TextField
+                    label="Password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    error={fieldErrors.password}
+                    onChange={(event) => {
+                        setPassword(event.target.value);
+                        setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    }}
+                    trailing={(
                         <Button
-                            type="button"
-                            variant="outline"
-                            size="md"
+                            aria-label={showPassword ? "Hide password" : "Show password"}
+                            className="w-20"
                             onClick={() => setShowPassword((prev) => !prev)}
                         >
                             {showPassword ? "Hide" : "Show"}
                         </Button>
-                    </div>
-                </label>
+                    )}
+                />
 
-                <Button
-                    type="submit"
-                    variant="primary"
-                    className="w-full mt-2"
-                    disabled={!canSubmit}
-                    isLoading={isSubmitting}
-                >
-                    {isSubmitting ? "Signing in..." : "Sign in"}
+                <Button type="submit" variant="primary" className="w-full" isLoading={isSubmitting}>
+                    {isSubmitting ? "Signing in" : "Sign in"}
                 </Button>
             </form>
         </AuthShell>

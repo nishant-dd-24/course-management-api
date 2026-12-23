@@ -1,79 +1,90 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
+import ConfirmDialog from "../components/ui/ConfirmDialog";
 import EmptyState from "../components/ui/EmptyState";
+import Notice from "../components/ui/Notice";
 import PageHeader from "../components/ui/PageHeader";
+import Pagination from "../components/ui/Pagination";
+import Select from "../components/ui/Select";
+import { SkeletonRows } from "../components/ui/Skeleton";
 import Table from "../components/ui/Table";
-import Skeleton from "../components/ui/Skeleton";
 import { useToast } from "../components/ui/ToastContext";
-import { Users as UsersIcon, UserX } from "lucide-react";
+import { describeError } from "../lib/errors";
+import { formatCount } from "../lib/format";
 
 const PAGE_SIZE = 10;
 
+const ROLE_LABELS = { STUDENT: "Student", INSTRUCTOR: "Instructor", ADMIN: "Admin" };
+
+const COLUMNS = [
+    { label: "User" },
+    { label: "Role", className: "w-44" },
+    { label: "Status", className: "w-32" },
+    { label: "Action", className: "w-32 text-right" },
+];
+
 function buildQuery(page) {
-    return `?page=${page}&size=${PAGE_SIZE}`;
+    // Without a sort order the database may reorder rows after an update, so pages could repeat or skip users.
+    return `?page=${page}&size=${PAGE_SIZE}&sortBy=ID`;
 }
 
-function roleVariant(role) {
-    return role?.toLowerCase() ?? "neutral";
-}
-
-export default function Users({ onNavigate }) {
+export default function Users() {
+    const { currentUser } = useAuth();
     const toast = useToast();
 
     const [page, setPage] = useState(0);
     const [usersPage, setUsersPage] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
     const [actionLoadingId, setActionLoadingId] = useState(null);
+    const [confirmation, setConfirmation] = useState(null);
+
+    const loadUsers = useCallback(async () => {
+        setIsLoading(true);
+        setLoadError("");
+        try {
+            setUsersPage(await apiFetch(`/users${buildQuery(page)}`));
+        } catch (error) {
+            setLoadError(describeError(error));
+        } finally {
+            setIsLoading(false);
+        }
+    }, [page]);
 
     useEffect(() => {
-        let cancelled = false;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
+        loadUsers();
+    }, [loadUsers]);
 
-        async function init() {
-            setIsLoading(true);
+    function updateUser(id, changes) {
+        setUsersPage((prev) => {
+            if (!prev) return prev;
+            return {
+                ...prev,
+                content: (prev.content ?? []).map((item) => (item.id === id ? { ...item, ...changes } : item)),
+            };
+        });
+    }
 
-            try {
-                const data = await apiFetch(`/users${buildQuery(page)}`);
-                if (!cancelled) setUsersPage(data);
-            } catch (fetchError) {
-                if (!cancelled) {
-                    toast.error("Failed to load users", fetchError?.message || "Unable to load users right now.");
-                }
-            } finally {
-                if (!cancelled) setIsLoading(false);
-            }
-        }
-
-        init();
-        return () => { cancelled = true; };
-    }, [page, toast]);
-
-    const users = useMemo(() => usersPage?.content ?? [], [usersPage]);
-
-    async function handleDeactivate(user) {
-        if (!user?.id) return;
+    async function deactivate(user) {
         setActionLoadingId(user.id);
 
         try {
             await apiFetch(`/users/${user.id}`, { method: "DELETE" });
-            setUsersPage((prev) => {
-                if (!prev) return prev;
-                return {
-                    ...prev,
-                    content: (prev.content ?? []).map((item) => (item.id === user.id ? { ...item, isActive: false } : item)),
-                };
-            });
-            toast.success("User deactivated", `${user.name} has been deactivated.`);
-        } catch (deactivateError) {
-            toast.error("Deactivation failed", deactivateError?.message || "Unable to deactivate user.");
+            updateUser(user.id, { isActive: false });
+            toast.success("Account deactivated", `${user.name} can no longer sign in.`);
+        } catch (error) {
+            toast.error(`${user.name}'s account is still active`, describeError(error));
         } finally {
             setActionLoadingId(null);
+            setConfirmation(null);
         }
     }
 
-    async function handleRoleChange(user, newRole) {
-        if (!user?.id || user.role === newRole) return;
+    async function changeRole(user, newRole, { canUndo = true } = {}) {
         setActionLoadingId(user.id);
 
         try {
@@ -83,146 +94,129 @@ export default function Users({ onNavigate }) {
                 body: JSON.stringify({ role: newRole }),
             });
 
-            setUsersPage((prev) => {
-                if (!prev) return prev;
-                return {
-                    ...prev,
-                    content: (prev.content ?? []).map((item) => (item.id === user.id ? { ...item, role: newRole } : item)),
-                };
-            });
-            toast.success("Role updated", `${user.name} is now ${newRole}.`);
-        } catch (roleError) {
-            toast.error("Update failed", roleError?.message || "Unable to update role.");
+            updateUser(user.id, { role: newRole });
+            toast.success(
+                "Role changed",
+                `${user.name} is now ${ROLE_LABELS[newRole].toLowerCase()}.`,
+                canUndo ? {
+                    label: `Change back to ${ROLE_LABELS[user.role].toLowerCase()}`,
+                    onAction: () => changeRole({ ...user, role: newRole }, user.role, { canUndo: false }),
+                } : undefined
+            );
+        } catch (error) {
+            toast.error(`${user.name}'s role did not change`, describeError(error));
         } finally {
             setActionLoadingId(null);
+            setConfirmation(null);
         }
     }
 
+    function handleRoleSelect(user, newRole) {
+        if (user.role === newRole) return;
+
+        if (user.id !== currentUser?.id) {
+            changeRole(user, newRole);
+            return;
+        }
+
+        // An admin who gives up their own role cannot take it back, so this one asks first.
+        setConfirmation({
+            title: "Remove your own admin role?",
+            description: `Your role changes to ${ROLE_LABELS[newRole].toLowerCase()} and you lose access to this page. Only another admin can undo this.`,
+            confirmLabel: "Remove admin role",
+            run: () => changeRole(user, newRole, { canUndo: false }),
+        });
+    }
+
+    function handleDeactivateClick(user) {
+        const isSelf = user.id === currentUser?.id;
+
+        setConfirmation({
+            title: isSelf ? "Deactivate your own account?" : "Deactivate this account?",
+            description: `${isSelf ? "You" : user.name} will not be able to sign in. Registering with ${user.email} again restores the account.`,
+            confirmLabel: "Deactivate account",
+            run: () => deactivate(user),
+        });
+    }
+
+    const users = usersPage?.content ?? [];
+
     return (
-        <div className="min-h-screen bg-zinc-950 text-zinc-100">
-            <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
-                <PageHeader
-                    eyebrow="Administration"
-                    title="Manage Users"
-                    subtitle="Review accounts, adjust roles, and deactivate access without leaving the dashboard."
-                    actions={(
-                        <div className="flex gap-2">
-                            <Button variant="outline" size="sm" onClick={() => onNavigate?.("/dashboard")}>Dashboard</Button>
-                            <Button variant="outline" size="sm" onClick={() => onNavigate?.("/courses")}>Courses</Button>
-                        </div>
-                    )}
-                />
+        <>
+            <PageHeader title="Users" summary={usersPage ? formatCount(usersPage.totalElements, "account") : null} />
 
-                {isLoading ? (
-                    <div className="space-y-4">
-                        <Skeleton className="h-12 w-full rounded-xl" />
-                        <Skeleton className="h-16 w-full rounded-xl" />
-                        <Skeleton className="h-16 w-full rounded-xl" />
-                        <Skeleton className="h-16 w-full rounded-xl" />
-                    </div>
-                ) : null}
+            <ConfirmDialog
+                request={confirmation}
+                isBusy={actionLoadingId !== null}
+                onConfirm={() => confirmation.run()}
+                onCancel={() => setConfirmation(null)}
+            />
 
-                {!isLoading && users.length === 0 ? (
-                    <EmptyState
-                        icon={UsersIcon}
-                        title="No users found"
-                        description="There are no user records to display on this page yet."
-                        actionLabel="Back to dashboard"
-                        actionVariant="outline"
-                        onAction={() => onNavigate?.("/dashboard")}
-                    />
-                ) : null}
+            {loadError ? (
+                <Notice
+                    title="Users did not load"
+                    action={<Button size="sm" onClick={loadUsers}>Load users again</Button>}
+                >
+                    {loadError}
+                </Notice>
+            ) : isLoading ? (
+                <SkeletonRows rows={PAGE_SIZE} hasText={false} label="Loading users" />
+            ) : users.length === 0 ? (
+                <EmptyState title="No users on this page" description="Accounts are listed here once people register." />
+            ) : (
+                <Table caption="User accounts" columns={COLUMNS} isStacked>
+                    {users.map((user) => (
+                        <UserRow
+                            key={user.id}
+                            user={user}
+                            isSelf={user.id === currentUser?.id}
+                            isBusy={actionLoadingId === user.id}
+                            onRoleSelect={handleRoleSelect}
+                            onDeactivate={handleDeactivateClick}
+                        />
+                    ))}
+                </Table>
+            )}
 
-                {!isLoading && users.length > 0 ? (
-                    <Table>
-                        <thead>
-                            <tr>
-                                <th scope="col" className="w-[18%]">Name</th>
-                                <th scope="col" className="w-[28%]">Email</th>
-                                <th scope="col" className="w-[18%]">Role</th>
-                                <th scope="col" className="w-[16%]">Status</th>
-                                <th scope="col" className="w-[20%] text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {users.map((user) => (
-                                <tr key={user.id} className="group">
-                                    <td>
-                                        <div className="flex items-center gap-3">
-                                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800 text-xs font-semibold text-zinc-300 ring-1 ring-zinc-700/50">
-                                                {user.name.charAt(0).toUpperCase()}
-                                            </div>
-                                            <span className="font-medium text-zinc-100">{user.name}</span>
-                                        </div>
-                                    </td>
-                                    <td className="text-zinc-400 align-middle">{user.email}</td>
-                                    <td className="align-middle">
-                                        <div className="flex flex-col gap-2 max-w-[140px]">
-                                            <Badge variant={roleVariant(user.role)} className="w-fit">{user.role}</Badge>
-                                            <select
-                                                value={user.role}
-                                                onChange={(event) => handleRoleChange(user, event.target.value)}
-                                                disabled={actionLoadingId === user.id}
-                                                className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-300 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 disabled:cursor-not-allowed disabled:opacity-60"
-                                            >
-                                                <option value="STUDENT">STUDENT</option>
-                                                <option value="INSTRUCTOR">INSTRUCTOR</option>
-                                                <option value="ADMIN">ADMIN</option>
-                                            </select>
-                                        </div>
-                                    </td>
-                                    <td className="align-middle">
-                                        <Badge variant={user.isActive ? "active" : "inactive"}>
-                                            {user.isActive ? "Active" : "Inactive"}
-                                        </Badge>
-                                    </td>
-                                    <td className="align-middle text-right">
-                                        <Button
-                                            type="button"
-                                            onClick={() => handleDeactivate(user)}
-                                            disabled={actionLoadingId === user.id || !user.isActive}
-                                            variant="ghost"
-                                            size="sm"
-                                            className={user.isActive ? "text-red-400 hover:text-red-300 hover:bg-red-500/10" : "opacity-0"}
-                                            title="Deactivate User"
-                                        >
-                                            <UserX className="h-4 w-4" />
-                                        </Button>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </Table>
-                ) : null}
+            {loadError ? null : (
+                <Pagination pageData={usersPage} isLoading={isLoading} onChange={setPage} label="User pages" />
+            )}
+        </>
+    );
+}
 
-                {!isLoading && usersPage && usersPage.totalPages > 1 ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-3 text-sm text-zinc-400">
-                        <div>
-                            Page {usersPage.pageNumber + 1} of {Math.max(usersPage.totalPages, 1)}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                                disabled={usersPage.hasPrevious === false && page === 0}
-                            >
-                                Previous
-                            </Button>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPage((prev) => prev + 1)}
-                                disabled={usersPage.hasNext === false}
-                            >
-                                Next
-                            </Button>
-                        </div>
-                    </div>
+function UserRow({ user, isSelf, isBusy, onRoleSelect, onDeactivate }) {
+    return (
+        <tr role="row" className="border-b border-line max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-3 max-md:py-4">
+            <td role="cell" className="max-md:basis-full md:py-3 md:pr-6">
+                <span className="font-semibold wrap-anywhere"><bdi>{user.name}</bdi></span>
+                {isSelf ? <span className="text-ink-muted"> (you)</span> : null}
+                <span className="block text-sm text-ink-muted wrap-anywhere">{user.email}</span>
+            </td>
+            <td role="cell" className="md:py-3 md:pr-6">
+                <Select
+                    aria-label={`Role of ${user.name}`}
+                    value={user.role}
+                    disabled={isBusy}
+                    onChange={(event) => onRoleSelect(user, event.target.value)}
+                    wrapperClassName="w-36"
+                    className="min-h-9 text-sm disabled:cursor-progress pointer-coarse:min-h-11"
+                >
+                    {Object.entries(ROLE_LABELS).map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                    ))}
+                </Select>
+            </td>
+            <td role="cell" className="text-sm md:py-3 md:pr-6">
+                {user.isActive ? <span className="text-ink-muted">Active</span> : <Badge variant="warning">Deactivated</Badge>}
+            </td>
+            <td role="cell" className="max-md:ml-auto md:py-3 md:text-right">
+                {user.isActive ? (
+                    <Button variant="quiet" size="sm" disabled={isBusy} onClick={() => onDeactivate(user)} className="-mr-3">
+                        Deactivate<span className="sr-only"> {user.name}</span>
+                    </Button>
                 ) : null}
-            </main>
-        </div>
+            </td>
+        </tr>
     );
 }

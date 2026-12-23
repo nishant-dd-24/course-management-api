@@ -1,149 +1,113 @@
-import Card from "../ui/Card";
+import { useCallback, useEffect, useState } from "react";
+import Button, { ButtonLink } from "../ui/Button";
+import Notice from "../ui/Notice";
 import PageHeader from "../ui/PageHeader";
-import { Users, BookOpen, UserPlus, Library, ArrowRight, Activity, BookCheck } from "lucide-react";
+import Skeleton from "../ui/Skeleton";
+import { describeError } from "../../lib/errors";
+import { formatNumber } from "../../lib/format";
+import { fetchTotals } from "./totals";
 
-function StatCard({ title, value, icon, description }) {
-    const Icon = icon;
+/** The first section of each role holds its primary action. */
+const SECTIONS_BY_ROLE = {
+    ADMIN: [
+        { path: "/users", title: "Users", description: "Change roles and deactivate accounts.", action: "Manage users" },
+        { path: "/courses", title: "Courses", description: "See every course, its instructor and its seats.", action: "View courses" },
+    ],
+    INSTRUCTOR: [
+        { path: "/courses", title: "Courses", description: "Create and edit your courses, or take one offline.", action: "Manage courses" },
+        { path: "/enrollments", title: "Enrollments", description: "See which students joined each course.", action: "View enrollments" },
+    ],
+    STUDENT: [
+        { path: "/courses", title: "Courses", description: "Read course descriptions and enroll.", action: "Browse courses" },
+        { path: "/enrollments", title: "Enrollments", description: "Review your courses or leave one.", action: "View enrollments" },
+    ],
+};
+
+function Totals({ rows, isLoading }) {
+    if (isLoading) {
+        return (
+            <div role="status" className="mt-5 border-t border-line">
+                <span className="sr-only">Loading totals</span>
+                {[0, 1].map((row) => (
+                    <div key={row} aria-hidden="true" className="flex h-13 items-center justify-between border-b border-line">
+                        <Skeleton className="h-4 w-40" />
+                        <Skeleton className="h-6 w-10" />
+                    </div>
+                ))}
+            </div>
+        );
+    }
+
+    if (!rows || rows.length === 0) {
+        return null;
+    }
+
     return (
-        <Card className="flex flex-col">
-            <div className="flex items-center justify-between">
-                <h3 className="text-sm font-medium text-zinc-400">{title}</h3>
-                <Icon className="h-4 w-4 text-zinc-500" />
-            </div>
-            <div className="mt-3">
-                <p className="text-3xl font-semibold tracking-tighter text-zinc-50">{value}</p>
-                {description && <p className="mt-1 text-xs text-zinc-500">{description}</p>}
-            </div>
-        </Card>
+        <dl className="mt-5 border-t border-line">
+            {rows.map(([label, count]) => (
+                <div key={label} className="flex h-13 items-center justify-between gap-4 border-b border-line">
+                    <dt>{label}</dt>
+                    <dd className="text-xl font-semibold tabular-nums">{formatNumber(count)}</dd>
+                </div>
+            ))}
+        </dl>
     );
-}
-
-function ActionCard({ title, description, icon, onClick }) {
-    const Icon = icon;
-    return (
-        <Card
-            as="button"
-            type="button"
-            onClick={onClick}
-            className="group flex w-full flex-col text-left transition-all duration-200 hover:-translate-y-1 hover:border-zinc-700 hover:bg-zinc-800/50 hover:shadow-lg"
-        >
-            <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800/80 text-zinc-400 ring-1 ring-zinc-700/50 transition-colors group-hover:bg-blue-500/10 group-hover:text-blue-400 group-hover:ring-blue-500/20">
-                <Icon className="h-5 w-5" />
-            </div>
-            <h3 className="text-sm font-semibold text-zinc-100 group-hover:text-zinc-50">{title}</h3>
-            <p className="mt-1.5 flex-1 text-sm leading-6 text-zinc-400">{description}</p>
-            <div className="mt-4 flex items-center text-xs font-medium text-blue-400 opacity-0 transition-opacity group-hover:opacity-100">
-                Access <ArrowRight className="ml-1 h-3.5 w-3.5" />
-            </div>
-        </Card>
-    );
-}
-
-function actionsByRole(role) {
-    if (role === "ADMIN") {
-        return [
-            {
-                title: "Manage Users",
-                description: "Review and manage all users in the system.",
-                path: "/users",
-                icon: Users,
-            },
-            {
-                title: "View Courses",
-                description: "Inspect available courses and platform activity.",
-                path: "/courses",
-                icon: Library,
-            },
-        ];
-    }
-
-    if (role === "INSTRUCTOR") {
-        return [
-            {
-                title: "My Courses",
-                description: "Open your courses and manage course details.",
-                path: "/courses",
-                icon: BookOpen,
-            },
-            {
-                title: "Course Enrollments",
-                description: "Track enrollments and activity for your courses.",
-                path: "/enrollments",
-                icon: Users,
-            },
-        ];
-    }
-
-    return [
-        {
-            title: "Available Courses",
-            description: "Browse open courses and enrollment options.",
-            path: "/courses",
-            icon: Library,
-        },
-        {
-            title: "My Enrollments",
-            description: "View your active and historical enrollments.",
-            path: "/enrollments",
-            icon: BookCheck,
-        },
-    ];
-}
-
-function getPlaceholderStats(role) {
-    if (role === "ADMIN") {
-        return [
-            { title: "Total Users", value: "2,405", icon: Users, description: "+14% from last month" },
-            { title: "Active Courses", value: "142", icon: BookOpen, description: "+4 new this week" },
-            { title: "Platform Activity", value: "98.2%", icon: Activity, description: "System health score" },
-        ];
-    }
-    if (role === "INSTRUCTOR") {
-        return [
-            { title: "My Students", value: "840", icon: Users, description: "Across all active courses" },
-            { title: "Published Courses", value: "4", icon: BookOpen, description: "1 draft pending" },
-            { title: "Avg. Completion", value: "68%", icon: Activity, description: "+5% from last cohort" },
-        ];
-    }
-    return [
-        { title: "Active Enrollments", value: "3", icon: BookCheck, description: "In progress" },
-        { title: "Completed Courses", value: "5", icon: BookOpen, description: "Lifetime" },
-        { title: "Total Hours", value: "124", icon: Activity, description: "Learning time" },
-    ];
 }
 
 export default function DashboardContent({ role, onNavigate }) {
-    const actions = actionsByRole(role);
-    const stats = getPlaceholderStats(role);
+    const sections = SECTIONS_BY_ROLE[role] ?? SECTIONS_BY_ROLE.STUDENT;
+    const [totals, setTotals] = useState(null);
+    const [error, setError] = useState("");
+    const [isLoading, setIsLoading] = useState(true);
+
+    const loadTotals = useCallback(async () => {
+        setIsLoading(true);
+        setError("");
+        try {
+            setTotals(await fetchTotals(role));
+        } catch (loadError) {
+            setError(describeError(loadError));
+        } finally {
+            setIsLoading(false);
+        }
+    }, [role]);
+
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Data fetching on mount is a standard pattern in plain React.
+        loadTotals();
+    }, [loadTotals]);
 
     return (
-        <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
-            <PageHeader
-                eyebrow="Overview"
-                title="Dashboard"
-                subtitle="Welcome back. Here's what's happening today."
-            />
+        <>
+            <PageHeader title="Dashboard" />
 
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {stats.map((stat) => (
-                    <StatCard key={stat.title} {...stat} />
+            {error ? (
+                <Notice
+                    title="Totals did not load"
+                    className="mb-8"
+                    action={<Button size="sm" onClick={loadTotals}>Load totals again</Button>}
+                >
+                    {error}
+                </Notice>
+            ) : null}
+
+            <div className="grid gap-x-16 max-md:gap-y-12 md:grid-cols-2 md:grid-rows-[repeat(4,auto)]">
+                {sections.map(({ path, title, description, action }, index) => (
+                    <section key={path} aria-labelledby={`section-${title}`} className="flex flex-col md:row-span-4 md:grid md:grid-rows-subgrid">
+                        <h2 id={`section-${title}`} className="text-xl">{title}</h2>
+                        <p className="mt-1 text-ink-muted">{description}</p>
+                        <div><Totals rows={totals?.[path]} isLoading={isLoading} /></div>
+                        <ButtonLink
+                            to={path}
+                            onNavigate={onNavigate}
+                            variant={index === 0 ? "primary" : "secondary"}
+                            className="mt-5 justify-self-start max-md:self-start"
+                        >
+                            {action}
+                        </ButtonLink>
+                    </section>
                 ))}
-            </section>
-
-            <div>
-                <h2 className="mb-4 text-lg font-semibold tracking-tight text-zinc-100">Quick Actions</h2>
-                <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {actions.map((action) => (
-                        <ActionCard
-                            key={`${action.path}-${action.title}`}
-                            title={action.title}
-                            description={action.description}
-                            icon={action.icon}
-                            onClick={() => onNavigate(action.path)}
-                        />
-                    ))}
-                </section>
             </div>
-        </main>
+        </>
     );
 }

@@ -19,7 +19,8 @@ The frontend talks to the backend API configured via `VITE_API_BASE_URL`.
 |---|---|
 | UI | React 19 |
 | Build | Vite 8 |
-| Styling | Tailwind CSS 4 (`@tailwindcss/vite`) |
+| Styling | Tailwind CSS 4 (`@tailwindcss/vite`), design tokens in `src/tokens.css` |
+| Fonts | Besley and Atkinson Hyperlegible Next, self-hosted through `@fontsource-variable` |
 | Routing | History API (`pushState` / `popstate`) — no React Router |
 | HTTP | Native `fetch` with automatic token refresh |
 
@@ -40,10 +41,10 @@ frontend/
 │   │   └── tokenStore.js     # localStorage for refresh token + user snapshot
 │   ├── components/
 │   │   ├── auth/         # AuthShell layout
-│   │   ├── courses/      # CourseForm, CourseList, CourseCard, EnrollButton
-│   │   ├── dashboard/    # DashboardHeader, DashboardContent
+│   │   ├── courses/      # CourseForm, CourseList, CourseRow, EnrollButton
+│   │   ├── dashboard/    # DashboardContent, totals (counts from the list endpoints)
 │   │   ├── enrollments/  # EnrollmentList
-│   │   └── ui/           # Button, Card, Table, Badge, Navigation, etc.
+│   │   └── ui/           # AppShell, Navigation, Button, Field, Modal, Notice, Table, etc.
 │   ├── pages/
 │   │   ├── Login.jsx
 │   │   ├── Register.jsx
@@ -54,10 +55,13 @@ frontend/
 │   ├── services/
 │   │   └── authService.js    # Auth orchestration above api/auth
 │   ├── lib/
-│   │   └── cn.js             # Tailwind class merge helper
+│   │   ├── cn.js             # Tailwind class merge helper
+│   │   ├── errors.js         # API errors to user-facing messages
+│   │   └── format.js         # Number formatting
 │   ├── App.jsx               # Route guard + page rendering
 │   ├── main.jsx
-│   └── index.css
+│   ├── tokens.css            # Design tokens: the only file with raw colors, sizes and font names
+│   └── index.css             # Base element styles
 ├── .env.development      # VITE_API_BASE_URL for local dev
 ├── .env.production       # VITE_API_BASE_URL for production builds
 ├── vite.config.js
@@ -132,7 +136,7 @@ Routing is handled in `App.jsx` using the History API.
 |---|---|---|
 | `/login` | Public | Sign in |
 | `/register` | Public | Create a student account |
-| `/dashboard` | Authenticated | Role-aware quick actions |
+| `/dashboard` | Authenticated | Role-aware totals and links |
 | `/courses` | Authenticated | Role-specific course views (browse, manage, or admin list) |
 | `/enrollments` | Authenticated | Student enrollments or instructor course enrollments |
 | `/users` | ADMIN | Paginated user list with deactivate action |
@@ -144,6 +148,12 @@ Routing is handled in `App.jsx` using the History API.
 | **STUDENT** | Browse active courses; enroll/unenroll | View and manage own enrollments |
 | **INSTRUCTOR** | Manage own courses (create, edit, activate/deactivate) | View enrollments per owned course |
 | **ADMIN** | List all courses | User management via `/users`; course browse via `/courses` |
+
+---
+
+## Design
+
+The design brief is in [DESIGN.md](../DESIGN.md). Components use the token names from `src/tokens.css` (`bg-surface`, `text-ink-muted`, `rounded-control`); Tailwind's default palette is switched off, so `bg-zinc-900` and similar classes do nothing. The app follows the light or dark setting of the operating system.
 
 ---
 
