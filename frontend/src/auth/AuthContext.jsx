@@ -94,18 +94,33 @@ export function AuthProvider({ children }) {
     }, [clearSession]);
 
     const restoreSession = useCallback(async () => {
+        const versionAtStart = sessionVersionRef.current;
+
         try {
             await refreshSession();
         } catch (error) {
-            // Still "loading" means the session was neither rejected nor replaced: keep it and offer a retry.
+            if (sessionVersionRef.current !== versionAtStart) {
+                return;
+            }
+
+            // The session was neither rejected nor replaced: keep it and offer a retry.
             setAuthState((prev) => (
                 prev.status === "loading" ? { ...prev, status: "restore-failed", restoreError: error } : prev
             ));
         }
     }, [refreshSession]);
 
-    const retryRestore = useCallback(() => {
-        setAuthState((prev) => ({ ...prev, status: "loading", restoreError: null }));
+    /** Drops what this tab holds in memory and signs in again from the stored session. */
+    const reloadStoredSession = useCallback(() => {
+        sessionVersionRef.current += 1;
+        accessTokenRef.current = null;
+        setAuthState({
+            status: "loading",
+            accessToken: null,
+            refreshToken: readRefreshToken(),
+            user: readStoredUser(),
+            restoreError: null,
+        });
         restoreSession();
     }, [restoreSession]);
 
@@ -156,6 +171,13 @@ export function AuthProvider({ children }) {
                 return;
             }
 
+            // Another tab signed in, maybe with another account, so this tab's access token
+            // may belong to someone else. A signed-out tab stays on its sign-in page.
+            if (event.key === "refreshToken" && authState.status !== "anonymous") {
+                reloadStoredSession();
+                return;
+            }
+
             setAuthState((prev) => ({
                 ...prev,
                 refreshToken: nextRefreshToken,
@@ -165,7 +187,7 @@ export function AuthProvider({ children }) {
 
         window.addEventListener("storage", handleStorage);
         return () => window.removeEventListener("storage", handleStorage);
-    }, [clearSession]);
+    }, [authState.status, clearSession, reloadStoredSession]);
 
     const value = useMemo(
         () => ({
@@ -184,7 +206,7 @@ export function AuthProvider({ children }) {
     return (
         <AuthContext.Provider value={value}>
             {authState.status === "restore-failed" ? (
-                <SessionRestoreError error={authState.restoreError} onRetry={retryRestore} onSignOut={logout} />
+                <SessionRestoreError error={authState.restoreError} onRetry={reloadStoredSession} onSignOut={logout} />
             ) : children}
         </AuthContext.Provider>
     );
