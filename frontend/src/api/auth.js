@@ -30,8 +30,10 @@ export function refreshRequest(refreshToken) {
 export function logoutRequest({ refreshToken, accessToken }) {
     return apiFetch("/users/logout", {
         method: "POST",
-        body: JSON.stringify({ refreshToken }),
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+        headers: {
+            "X-Refresh-Token": refreshToken,
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         skipAuth: true,
         skipAuthRefresh: true,
     });

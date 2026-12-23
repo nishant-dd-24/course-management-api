@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { configureApiClient } from "../api/client";
 import * as authService from "../services/authService";
+import SessionRestoreError from "./SessionRestoreError";
 import {
     clearStoredSession,
     readRefreshToken,
@@ -12,6 +13,11 @@ import {
 
 const AuthContext = createContext(null);
 
+/** Only these mean the refresh token is no longer good. A 429, a 5xx or a network error says nothing about it. */
+function isSessionRejected(error) {
+    return error?.status === 401 || error?.status === 403;
+}
+
 export function AuthProvider({ children }) {
     const initialRefreshToken = readRefreshToken();
 
@@ -20,23 +26,30 @@ export function AuthProvider({ children }) {
         accessToken: null,
         refreshToken: initialRefreshToken,
         user: readStoredUser(),
+        restoreError: null,
     }));
 
     const sessionVersionRef = useRef(0);
+    // Read by the API client. A ref, because child effects run before this component's
+    // effects and would otherwise send their first requests without the new token.
+    const accessTokenRef = useRef(null);
 
     const clearSession = useCallback(() => {
         sessionVersionRef.current += 1;
+        accessTokenRef.current = null;
         clearStoredSession();
         setAuthState({
             status: "anonymous",
             accessToken: null,
             refreshToken: null,
             user: null,
+            restoreError: null,
         });
     }, []);
 
     const applyLoginSession = useCallback(({ accessToken, refreshToken, user }) => {
         sessionVersionRef.current += 1;
+        accessTokenRef.current = accessToken;
         writeRefreshToken(refreshToken);
         writeStoredUser(user);
 
@@ -45,32 +58,56 @@ export function AuthProvider({ children }) {
             accessToken,
             refreshToken,
             user,
+            restoreError: null,
         });
     }, []);
 
     const refreshSession = useCallback(async () => {
         const versionAtStart = sessionVersionRef.current;
         const storedRefreshToken = readRefreshToken();
+        let refreshed;
 
-        if (!storedRefreshToken) {
-            throw new Error("No refresh token available");
+        try {
+            refreshed = await authService.refresh(storedRefreshToken);
+        } catch (error) {
+            if (sessionVersionRef.current === versionAtStart && isSessionRejected(error)) {
+                clearSession();
+            }
+
+            throw error;
         }
-
-        const refreshed = await authService.refresh(storedRefreshToken);
 
         if (sessionVersionRef.current !== versionAtStart) {
             throw new Error("Session changed during refresh");
         }
 
+        accessTokenRef.current = refreshed.accessToken;
         setAuthState((prev) => ({
             ...prev,
             status: "authenticated",
             accessToken: refreshed.accessToken,
             refreshToken: storedRefreshToken,
+            restoreError: null,
         }));
 
         return refreshed.accessToken;
-    }, []);
+    }, [clearSession]);
+
+    const restoreSession = useCallback(async () => {
+        try {
+            await refreshSession();
+        } catch (error) {
+            // Still "loading" means the session was neither rejected nor replaced: keep it and offer a retry.
+            setAuthState((prev) => (
+                prev.status === "loading" ? { ...prev, status: "restore-failed", restoreError: error } : prev
+            ));
+        }
+    }, [refreshSession]);
+
+    const retryRestore = useCallback(() => {
+        setAuthState((prev) => ({ ...prev, status: "loading", restoreError: null }));
+        restoreSession();
+    }, [restoreSession]);
 
     const login = useCallback(async ({ email, password }) => {
         const session = await authService.login({ email, password });
@@ -80,7 +117,7 @@ export function AuthProvider({ children }) {
     const logout = useCallback(async () => {
         const snapshot = {
             refreshToken: readRefreshToken(),
-            accessToken: authState.accessToken,
+            accessToken: accessTokenRef.current,
         };
 
         clearSession();
@@ -90,36 +127,20 @@ export function AuthProvider({ children }) {
         } catch {
             // Local session is already cleared; remote logout failure is non-blocking.
         }
-    }, [authState.accessToken, clearSession]);
+    }, [clearSession]);
 
     useEffect(() => {
         configureApiClient({
-            getAccessToken: () => authState.accessToken,
+            getAccessToken: () => accessTokenRef.current,
             refreshSession,
-            onAuthFailure: clearSession,
         });
-    }, [authState.accessToken, refreshSession, clearSession]);
+    }, [refreshSession]);
 
     useEffect(() => {
-        let isActive = true;
-        const storedRefreshToken = readRefreshToken();
-
-        if (!storedRefreshToken) {
-            return undefined;
+        if (readRefreshToken()) {
+            restoreSession();
         }
-
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        refreshSession()
-            .catch(() => {
-                if (isActive) {
-                    clearSession();
-                }
-            });
-
-        return () => {
-            isActive = false;
-        };
-    }, [refreshSession, clearSession]);
+    }, [restoreSession]);
 
     useEffect(() => {
         function handleStorage(event) {
@@ -160,7 +181,13 @@ export function AuthProvider({ children }) {
         [authState, login, logout, clearSession]
     );
 
-    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+    return (
+        <AuthContext.Provider value={value}>
+            {authState.status === "restore-failed" ? (
+                <SessionRestoreError error={authState.restoreError} onRetry={retryRestore} onSignOut={logout} />
+            ) : children}
+        </AuthContext.Provider>
+    );
 }
 
 export function useAuth() {

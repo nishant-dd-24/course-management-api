@@ -45,6 +45,17 @@ export async function logout({ refreshToken, accessToken }) {
         return null;
     }
 
-    return logoutRequest({ refreshToken, accessToken });
+    try {
+        return await logoutRequest({ refreshToken, accessToken });
+    } catch (error) {
+        if (error?.status !== 401) {
+            throw error;
+        }
+
+        // The API only revokes a refresh token for a caller with a live access token,
+        // so an expired one is replaced before trying again.
+        const refreshed = await refresh(refreshToken);
+        return logoutRequest({ refreshToken, accessToken: refreshed.accessToken });
+    }
 }
 

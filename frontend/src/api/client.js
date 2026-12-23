@@ -1,10 +1,7 @@
-console.log(JSON.stringify(import.meta.env, null, 2));
-console.log(import.meta.env.VITE_API_BASE_URL);
 const API_BASE = import.meta.env.VITE_API_BASE_URL;
 
 let accessTokenResolver = () => null;
 let refreshSessionHandler = null;
-let authFailureHandler = null;
 let refreshPromise = null;
 
 export class ApiError extends Error {
@@ -16,17 +13,13 @@ export class ApiError extends Error {
     }
 }
 
-export function configureApiClient({ getAccessToken, refreshSession, onAuthFailure }) {
+export function configureApiClient({ getAccessToken, refreshSession }) {
     if (typeof getAccessToken === "function") {
         accessTokenResolver = getAccessToken;
     }
 
     if (typeof refreshSession === "function") {
         refreshSessionHandler = refreshSession;
-    }
-
-    if (typeof onAuthFailure === "function") {
-        authFailureHandler = onAuthFailure;
     }
 }
 
@@ -99,9 +92,6 @@ async function refreshAccessToken() {
         refreshPromise = (async () => {
             try {
                 return await refreshSessionHandler();
-            } catch (error) {
-                authFailureHandler?.(error);
-                throw error;
             } finally {
                 refreshPromise = null;
             }
