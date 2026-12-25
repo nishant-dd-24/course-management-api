@@ -10,7 +10,7 @@
 REST API for courses, users and enrollments with three roles (`ADMIN`, `INSTRUCTOR`, `STUDENT`), plus a React single-page frontend in `frontend/`. Spring Boot 4 on Java 21; PostgreSQL with a Flyway-managed schema; Redis for refresh tokens, the access-token blacklist, rate-limit buckets and the second cache level.
 
 > [!NOTE]
-> **Status.** The deployment setup (blue-green Compose stack, Nginx, Let's Encrypt, `scripts/deploy.sh`) is implemented but not hosted. The GitHub Actions workflow is disabled: it is stored as `.github/workflows/deploy.yml.removed`. Hostnames in the configuration and docs (`api.nishantdd.dev`, `app.nishantdd.dev`) are not live.
+> **Status.** The deployment setup (blue-green Compose stack, Nginx, Let's Encrypt, `scripts/deploy.sh`) is implemented but not hosted. The GitHub Actions workflow is disabled: it is kept as [`docs/deploy-workflow.yml`](docs/deploy-workflow.yml). Hostnames in the configuration and docs (`api.nishantdd.dev`, `app.nishantdd.dev`) are not live.
 
 ---
 

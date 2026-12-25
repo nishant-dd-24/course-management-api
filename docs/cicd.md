@@ -8,7 +8,7 @@
 
 ## Overview
 
-Deployment automation is implemented via **GitHub Actions** (currently disabled as `.github/workflows/deploy.yml.removed`) and the remote `scripts/deploy.sh` script. When active, every push to `main` triggers the pipeline.
+Deployment automation is implemented via **GitHub Actions** (currently disabled; the workflow is kept as [`deploy-workflow.yml`](deploy-workflow.yml)) and the remote `scripts/deploy.sh` script. When active, every push to `main` triggers the pipeline.
 
 The pipeline builds and deploys both the **backend Docker image** and the **frontend static assets**.
 
