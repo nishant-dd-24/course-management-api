@@ -23,7 +23,7 @@ REST API for courses, users and enrollments with three roles (`ADMIN`, `INSTRUCT
 - **Logout takes effect at once.** The access token goes on a Redis blacklist for the rest of its lifetime, and the refresh token is deleted.
 
 ```mermaid
-flowchart LR
+flowchart TB
     client["Client"] --> trace["TraceFilter"] --> rate["RateLimitFilter"] --> jwt["JwtFilter"] --> ctrl["Controller<br/>role checks, validation"] --> svc["Service<br/>transaction"]
     svc -->|"writes, row locks"| pg[("PostgreSQL")]
     svc -->|"reads"| l1["Caffeine L1"]
