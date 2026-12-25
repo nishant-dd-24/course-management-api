@@ -1,5 +1,6 @@
 # Course Management API
 
+[![CI](https://github.com/nishant-dd-24/course-management-api/actions/workflows/ci.yml/badge.svg)](https://github.com/nishant-dd-24/course-management-api/actions/workflows/ci.yml)
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot 4.0.5](https://img.shields.io/badge/Spring%20Boot-4.0.5-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![PostgreSQL 15](https://img.shields.io/badge/PostgreSQL-15-336791.svg)](https://www.postgresql.org/)
@@ -10,12 +11,35 @@
 REST API for courses, users and enrollments with three roles (`ADMIN`, `INSTRUCTOR`, `STUDENT`), plus a React single-page frontend in `frontend/`. Spring Boot 4 on Java 21; PostgreSQL with a Flyway-managed schema; Redis for refresh tokens, the access-token blacklist, rate-limit buckets and the second cache level.
 
 > [!NOTE]
-> **Status.** The deployment setup (blue-green Compose stack, Nginx, Let's Encrypt, `scripts/deploy.sh`) is implemented but not hosted. The GitHub Actions workflow is disabled: it is kept as [`docs/deploy-workflow.yml`](docs/deploy-workflow.yml). Hostnames in the configuration and docs (`api.nishantdd.dev`, `app.nishantdd.dev`) are not live.
+> **Status.** Not hosted at the moment. The repository includes a self-hosted blue-green deployment: `docker-compose.yml`, `nginx.conf`, `scripts/deploy.sh` and a [deploy workflow](docs/deploy-workflow.yml) that is kept but not active. The hostnames in the configuration and docs (`api.nishantdd.dev`, `app.nishantdd.dev`) are not live.
+
+---
+
+## Key behaviours
+
+- **Seats cannot be oversold.** Enrolling locks the course row with `SELECT ... FOR UPDATE`, then checks and increments the seat count in the same transaction. `EnrollmentFlowIT` sends 5 simultaneous requests to a 2-seat course and expects exactly 2 to succeed.
+- **Every instance drops stale cache entries.** After a change commits, the instance that made it evicts both cache levels and publishes the eviction over Redis Pub/Sub, and the others clear their local copy. A missed message leaves a local entry stale for at most its 10-minute lifetime.
+- **Another instructor's course looks missing.** Acting on it returns `404`, not `403`, the same answer as for a course that does not exist.
+- **Logout takes effect at once.** The access token goes on a Redis blacklist for the rest of its lifetime, and the refresh token is deleted.
+
+```mermaid
+flowchart LR
+    client["Client"] --> trace["TraceFilter"] --> rate["RateLimitFilter"] --> jwt["JwtFilter"] --> ctrl["Controller<br/>role checks, validation"] --> svc["Service<br/>transaction"]
+    svc -->|"writes, row locks"| pg[("PostgreSQL")]
+    svc -->|"reads"| l1["Caffeine L1"]
+    l1 -->|"miss"| l2[("Redis L2")]
+    l2 -->|"miss"| pg
+    rate -.->|"token buckets"| l2
+    jwt -.->|"blacklist"| l2
+    svc -->|"after commit: evict and publish"| l2
+    l2 -.->|"Pub/Sub eviction"| other["Caffeine L1<br/>on every instance"]
+```
 
 ---
 
 ## Contents
 
+- [Key behaviours](#key-behaviours)
 - [Stack](#stack)
 - [Domain and roles](#domain-and-roles)
 - [Endpoints](#endpoints)
@@ -226,6 +250,7 @@ CORS allows `http://localhost:5173` and `https://app.nishantdd.dev` (`SecurityCo
 
 - Integration tests build the schema with the production Flyway migrations: `FlywayTestConfig` runs `clean()` and `migrate()` per application context, and `FlywayMigrationIT` asserts the applied versions.
 - `EnrollmentFlowIT` sends 5 simultaneous enrollments to a 2-seat course and asserts that exactly 2 succeed.
+- CI runs the full suite on every push ([`ci.yml`](.github/workflows/ci.yml)).
 
 Details: [docs/testing.md](docs/testing.md).
 
@@ -277,7 +302,7 @@ docs/             reference documentation
 | Testing | [docs/testing.md](docs/testing.md) |
 | Local development | [docs/local-development.md](docs/local-development.md) |
 | Deployment: Nginx, TLS, bootstrap | [docs/deployment.md](docs/deployment.md) |
-| CI/CD: disabled workflow, deploy script | [docs/cicd.md](docs/cicd.md) |
+| CI/CD: tests, deploy workflow and script | [docs/cicd.md](docs/cicd.md) |
 | Troubleshooting | [docs/troubleshooting.md](docs/troubleshooting.md) |
 | Frontend | [frontend/README.md](frontend/README.md) |
 
